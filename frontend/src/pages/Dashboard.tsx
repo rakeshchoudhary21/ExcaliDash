@@ -20,9 +20,10 @@ export const Dashboard: React.FC = () => {
   const navigate = useNavigate();
 
   const selectedCollectionId = React.useMemo(() => {
-    if (location.pathname === '/') return undefined;
+    if (location.pathname === '/') return null; // Landing page shows unorganized
     if (location.pathname === '/collections') {
       const id = searchParams.get('id');
+      if (id === 'all') return undefined; // All drawings
       if (id === 'unorganized') return null;
       return id || undefined;
     }
@@ -31,7 +32,7 @@ export const Dashboard: React.FC = () => {
 
   const setSelectedCollectionId = (id: string | null | undefined) => {
     if (id === undefined) {
-      navigate('/');
+      navigate('/collections?id=all'); // All drawings view
     } else if (id === null) {
       navigate('/collections?id=unorganized');
     } else {

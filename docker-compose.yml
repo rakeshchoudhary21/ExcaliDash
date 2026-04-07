@@ -23,7 +23,7 @@ services:
       # - OIDC_CLIENT_SECRET=your-client-secret
       # - OIDC_REDIRECT_URI=https://excalidash.example.com/api/auth/oidc/callback
     volumes:
-      - backend-data:/app/prisma
+      - ./backend/prisma:/app/prisma
     networks:
       - excalidash-network
     restart: unless-stopped
@@ -72,6 +72,3 @@ services:
 networks:
   excalidash-network:
     driver: bridge
-
-volumes:
-  backend-data:

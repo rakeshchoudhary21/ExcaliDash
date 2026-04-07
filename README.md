@@ -429,6 +429,56 @@ After running a simulation while the backend is already running, wait about 5 se
 </details>
 
 <details>
+<summary>Rebuilding After Code Changes</summary>
+
+## Rebuilding After Code Changes
+
+When you make changes to the backend or frontend code, you need to rebuild the Docker containers to see your changes take effect.
+
+### Full Rebuild (Backend + Frontend)
+
+```bash
+# Stop running containers
+docker compose down
+
+# Rebuild both services
+docker compose build
+
+# Start containers with updated code
+docker compose up -d
+```
+
+### Backend Only Rebuild
+
+```bash
+# Stop containers
+docker compose down
+
+# Rebuild only the backend
+docker compose build backend
+
+# Start containers
+docker compose up -d
+```
+
+### Frontend Only Rebuild
+
+```bash
+# Stop containers
+docker compose down
+
+# Rebuild only the frontend
+docker compose build frontend
+
+# Start containers
+docker compose up -d
+```
+
+**Note:** Simply running `docker compose restart` will **not** apply code changes. You must rebuild the images using `docker compose build` to incorporate your modifications.
+
+</details>
+
+<details>
 <summary>Setup and Operational Scripts</summary>
 
 ### Setup and Operational Scripts

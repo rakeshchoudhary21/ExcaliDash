@@ -102,6 +102,7 @@ export const registerDrawingRoutes = (
         collectionFilterKey = `id:${normalizedCollectionId}`;
       }
     } else {
+      // No collectionId specified - show all drawings except trash
       where.OR = [
         { collectionId: { notIn: [trashCollectionId, "trash"] } },
         { collectionId: null },
