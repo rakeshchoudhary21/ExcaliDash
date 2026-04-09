@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState, useRef } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { ArrowLeft, Download, Loader2, ChevronUp, ChevronDown, Share2 } from 'lucide-react';
 import clsx from 'clsx';
-import { Excalidraw, exportToSvg } from '@excalidraw/excalidraw';
+import { Excalidraw, exportToSvg, restoreElements } from '@excalidraw/excalidraw';
 import debounce from 'lodash/debounce';
 import throttle from 'lodash/throttle';
 import { Toaster, toast } from 'sonner';
@@ -771,7 +771,7 @@ export const Editor: React.FC = () => {
     importLibraryFromUrl();
   }, [isReady]);
 
-  const buildEmptyScene = useCallback(() => ({
+  const buildEmptyScene = useCallback((libraryItems?: any[]) => ({
     elements: [],
     appState: {
       viewBackgroundColor: '#ffffff',
@@ -780,6 +780,7 @@ export const Editor: React.FC = () => {
     },
     files: {},
     scrollToContent: true,
+    libraryItems: libraryItems || [],
   }), []);
 
   const saveDataRef = useRef<((drawingId: string, elements: readonly any[], appState: any, files?: Record<string, any>) => Promise<void>) | null>(null);
@@ -980,15 +981,27 @@ export const Editor: React.FC = () => {
   };
 
   saveLibraryRef.current = async (items: any[]) => {
-    if (!user) return;
     try {
-      console.log("[Editor] Saving library", { itemCount: items.length });
-      await api.updateLibrary(items);
-      console.log("[Editor] Library save complete");
+      if (user) {
+        // Authenticated user - save to backend
+        console.log("[Editor] Saving library to backend", { itemCount: items.length, userId: user.id });
+        await api.updateLibrary(items);
+        console.log("[Editor] Library save complete - persisted to backend");
+      } else {
+        // No user - save to localStorage
+        console.log("[Editor] Saving library to localStorage (no auth)", { itemCount: items.length });
+        localStorage.setItem('excalidash-library', JSON.stringify(items));
+        console.log("[Editor] Library save complete - persisted to localStorage");
+      }
     } catch (err) {
-      console.error('Failed to save library', err);
+      console.error('[Editor] Failed to save library', err);
       if (api.isAxiosError(err) && err.response?.status === 401) {
-        // Share sessions / anonymous users can't persist library to the server.
+        console.warn('[Editor] Library save failed: unauthorized, falling back to localStorage');
+        try {
+          localStorage.setItem('excalidash-library', JSON.stringify(items));
+        } catch (localErr) {
+          console.error('[Editor] Failed to save to localStorage', localErr);
+        }
         return;
       }
       toast.error("Failed to save library");
@@ -1145,20 +1158,38 @@ export const Editor: React.FC = () => {
     setInitialData(null);
 
     const loadData = async () => {
-      if (!id) {
-        setInitialData(buildEmptyScene());
-        setIsSceneLoading(false);
-        return;
-      }
       try {
         const libraryItemsPromise = user
           ? api.getLibrary().catch((err) => {
-              console.warn("Failed to load library, using empty:", err);
+              console.warn("Failed to load library from backend, using empty:", err);
               return [];
             })
-          : Promise.resolve([]);
+          : (async () => {
+              // No user - load from localStorage
+              try {
+                const stored = localStorage.getItem('excalidash-library');
+                if (stored) {
+                  const items = JSON.parse(stored);
+                  console.log("[Editor] Loaded library from localStorage", { itemCount: items.length });
+                  return items;
+                }
+              } catch (err) {
+                console.warn("[Editor] Failed to load library from localStorage:", err);
+              }
+              return [];
+            })();
+
+        if (!id) {
+          const libraryItems = await libraryItemsPromise;
+          console.log("[Editor] Loading library for new drawing:", { itemCount: libraryItems.length });
+          setAccessLevel("owner"); // New drawings are owned by the user
+          setInitialData(buildEmptyScene(libraryItems));
+          setIsSceneLoading(false);
+          return;
+        }
 
         const [data, libraryItems] = await Promise.all([api.getDrawing(id), libraryItemsPromise]);
+        console.log("[Editor] Loading library for drawing:", { drawingId: id, itemCount: libraryItems.length });
         setDrawingName(data.name);
         setAccessLevel(
           data.accessLevel === "view" || data.accessLevel === "edit" || data.accessLevel === "owner"
@@ -1166,8 +1197,12 @@ export const Editor: React.FC = () => {
             : "owner"
         );
 
-        const elements = data.elements || [];
+        const rawElements = data.elements || [];
         const files = data.files || {};
+
+        // Restore elements to ensure text containers and bound elements are properly initialized
+        const elements = restoreElements(rawElements, null);
+
         const hasPreview = typeof data.preview === "string" && data.preview.trim().length > 0;
         const loadedRenderable = hasRenderableElements(elements);
         suspiciousBlankLoadRef.current = !loadedRenderable && hasPreview;
@@ -1447,13 +1482,20 @@ export const Editor: React.FC = () => {
   };
 
   const handleLibraryChange = useCallback((items: readonly any[]) => {
-    if (!canEdit) return;
-    if (!user) return;
-    if (import.meta.env.DEV) {
-      console.log("[Editor] Library changed", { itemCount: items.length });
+    console.log("[Editor] Library changed callback triggered", {
+      itemCount: items.length,
+      canEdit,
+      hasUser: !!user,
+      userId: user?.id
+    });
+    if (!canEdit) {
+      console.warn("[Editor] Library change blocked: cannot edit");
+      return;
     }
+    // Allow library saves even without a user (will use localStorage)
+    console.log("[Editor] Saving library with debounce...");
     debouncedSaveLibrary([...items]);
-  }, [debouncedSaveLibrary, canEdit, user]);
+  }, [debouncedSaveLibrary, canEdit]);
 
 
   const handleBackClick = async () => {
