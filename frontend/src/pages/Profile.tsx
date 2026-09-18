@@ -9,6 +9,7 @@ import { USER_KEY } from '../utils/impersonation';
 import { displayFontFamily } from "../utils/displayFont";
 import { ApiKeysCard } from "./profile/ApiKeysCard";
 import { PasswordCard } from "./profile/PasswordCard";
+import { APP_NAME } from '../constants/brand';
 
 export const Profile: React.FC = () => {
     const { user: authUser, logout, authEnabled } = useAuth();
@@ -199,7 +200,7 @@ export const Profile: React.FC = () => {
                                         Password reset required
                                     </p>
                                     <p className="text-sm text-amber-800 dark:text-amber-200/80 font-medium mt-1">
-                                        Change your password below before using ExcaliDash.
+                                        Change your password below before using {APP_NAME}.
                                     </p>
                                 </div>
                             )}

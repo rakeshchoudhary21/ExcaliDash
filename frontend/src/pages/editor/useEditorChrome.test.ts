@@ -1,6 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useEditorChrome } from "./useEditorChrome";
+import { APP_NAME } from "../../constants/brand";
 
 vi.mock("lodash/throttle", () => ({
   default: (fn: (...args: unknown[]) => unknown) => fn,
@@ -27,13 +28,13 @@ describe("useEditorChrome", () => {
       { initialProps: { drawingName: "Roadmap" } }
     );
 
-    expect(document.title).toBe("Roadmap - ExcaliDash");
+    expect(document.title).toBe(`Roadmap - ${APP_NAME}`);
 
     rerender({ drawingName: "Architecture" });
-    expect(document.title).toBe("Architecture - ExcaliDash");
+    expect(document.title).toBe(`Architecture - ${APP_NAME}`);
 
     unmount();
-    expect(document.title).toBe("ExcaliDash");
+    expect(document.title).toBe(APP_NAME);
   });
 
   it("keeps header visible when auto-hide is disabled", () => {

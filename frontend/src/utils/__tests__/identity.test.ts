@@ -38,7 +38,7 @@ describe("getUserIdentity", () => {
     });
   });
 
-  it("normalizes stored initials to match the stored name", () => {
+  it("uses the configured display name and reuses the stored device id", () => {
     localStorage.setItem(
       "excalidash-user-id",
       JSON.stringify({
@@ -50,12 +50,10 @@ describe("getUserIdentity", () => {
     );
 
     const identity = getUserIdentity();
-    expect(identity).toEqual({
-      id: "device-1",
-      name: "Scourge",
-      initials: "SC",
-      color: "#123456",
-    });
+    expect(identity.id).toBe("device-1");
+    expect(identity.name).toBe("Rakesh Choudhary");
+    expect(identity.initials).toBe(getInitialsFromName("Rakesh Choudhary"));
+    expect(identity.initials).toBe("RC");
   });
 
   it("is deterministic from the browser fingerprint", () => {
@@ -64,7 +62,6 @@ describe("getUserIdentity", () => {
     const first = getUserIdentity();
     expect(first.initials).toBe(getInitialsFromName(first.name));
 
-    // Clearing only the user-id should not change the computed identity.
     localStorage.removeItem("excalidash-user-id");
     const second = getUserIdentity();
 

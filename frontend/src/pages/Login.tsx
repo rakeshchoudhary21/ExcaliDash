@@ -7,6 +7,7 @@ import { USER_KEY } from '../utils/impersonation';
 import { getPasswordPolicy, validatePassword } from '../utils/passwordPolicy';
 import { PasswordRequirements } from '../components/PasswordRequirements';
 import { AuthStatusErrorPanel } from '../components/AuthStatusErrorPanel';
+import { APP_NAME } from '../constants/brand';
 
 export const Login: React.FC = () => {
   const [email, setEmail] = useState('');
@@ -176,7 +177,7 @@ export const Login: React.FC = () => {
             </p>
           ) : mustReset ? (
             <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
-              Your admin requires you to set a new password before using ExcaliDash.
+              Your admin requires you to set a new password before using {APP_NAME}.
             </p>
           ) : (
             <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">

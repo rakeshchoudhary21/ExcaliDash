@@ -7,6 +7,7 @@ import * as api from '../api';
 import { getPasswordPolicy, validatePassword } from '../utils/passwordPolicy';
 import { PasswordRequirements } from '../components/PasswordRequirements';
 import { AuthStatusErrorPanel } from '../components/AuthStatusErrorPanel';
+import { APP_NAME } from '../constants/brand';
 
 export const Register: React.FC = () => {
   const [email, setEmail] = useState('');
@@ -140,8 +141,8 @@ export const Register: React.FC = () => {
           <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
             {bootstrapRequired ? (
               <span>
-                Set up your first admin account to finish enabling multi-user access for this
-                ExcaliDash instance.
+                Set up your first admin account to finish enabling multi-user access for this{' '}
+                {APP_NAME} instance.
               </span>
             ) : (
               <>

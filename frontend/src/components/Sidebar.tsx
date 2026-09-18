@@ -14,6 +14,7 @@ import { ShareCollectionModal } from "./ShareCollectionModal";
 import { Logo } from "./Logo";
 import { useAuth } from "../context/AuthContext";
 import { displayFontFamily } from "../utils/displayFont";
+import { APP_NAME } from "../constants/brand";
 import { SidebarItem } from "./sidebar/SidebarItem";
 import { SidebarFooter } from "./sidebar/SidebarFooter";
 import {
@@ -93,13 +94,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             style={{ fontFamily: displayFontFamily }}
           >
             <Logo className="w-10 h-10" />
-            <span className="mt-1">ExcaliDash</span>
-            <span
-              className="text-xs font-bold text-red-500 mt-2"
-              style={{ fontFamily: "sans-serif" }}
-            >
-              BETA
-            </span>
+            <span className="mt-1 italic">{APP_NAME}</span>
           </h1>
         </div>
         <nav
