@@ -1,72 +1,13 @@
-# ExcaliDash v0.4.27
+# ExcaliDash 0.6.0
 
-Release date: 2026-02-18
+Release date: 2026-08-23
 
-## Upgrading
+## Changes
 
-<details>
-<summary>Show upgrade steps</summary>
-
-### Data safety checklist
-
-- Back up backend volume (`dev.db`, secrets) before upgrading.
-- Let migrations run on startup (`RUN_MIGRATIONS=true`) for normal deploys.
-- Run `docker compose -f docker-compose.prod.yml logs backend --tail=200` after rollout and verify startup/migration status.
-
-### Recommended upgrade (Docker Hub compose)
-
-```bash
-docker compose -f docker-compose.prod.yml pull
-docker compose -f docker-compose.prod.yml up -d
-```
-
-### Pin images to this release (recommended for reproducible deploys)
-
-Edit `docker-compose.prod.yml` and pin the release tags:
-
-```yaml
-services:
-  backend:
-    image: zimengxiong/excalidash-backend:0.4.27
-  frontend:
-    image: zimengxiong/excalidash-frontend:0.4.27
-```
-
-Example:
-
-```bash
-docker compose -f docker-compose.prod.yml up -d
-```
-
-</details>
-
-### Authentication and user management
-
-- Added a full authentication platform with local registration/login and password reset.
-- Added bootstrap setup and onboarding controls for first admin creation.
-- Added admin and user-management flows, including profile and impersonation-aware UI behavior.
-- Added OIDC-enabled auth options and hardened token/session controls for hybrid deployments.
-
-### Sharing, collaboration, and permissions
-
-- Added sharing options between users and permission-aware sharing behavior.
-- Enforced immediate permission revocation during collaboration sessions.
-- Improved real-time ordering synchronization across collaborators.
-- Reduced shared-view leakage of sensitive owner metadata.
-
-### Security and reliability
-
-- Tightened CSRF handling for auth, session, and socket workflows.
-- Added additional security testing around sandboxing, login attempts, and request validation.
-- Added audit event scaffolding and improved startup/migration safety.
-
-### Import/export and data workflows
-
-- Added import/export support for backup and restore use-cases.
-- Improved exported drawing metadata handling and streaming behavior.
-- Improved upload/import compatibility and preview/update behavior during edits.
-
-### Collaboration and UI experience
-
-- Added profile/admin pages, dashboard and settings improvements.
-- Reduced fragile browser-context behavior in update checks, editor state handling, and collaboration flows.
+- Drawing saves now reconcile version conflicts. Saves without an explicit version retry twice, pending work is sent when the page closes, and the editor shows “Unsaved changes” after repeated save failures.
+- Drawing images are stored separately from scene JSON!! The editor uploads each file through the drawing-file endpoint, reloads missing files when a drawing opens, and avoids sending credentials to redirected external file URLs.
+- Theme, language, dashboard sort order, image compression, editor auto-hide, and grid step are now stored as user preferences.
+- The editor menu includes a grid-step selector. Mouse-wheel zoom and image-file dropping are handled inside the editor canvas.
+- Recipients can hide a drawing from “Shared with me.”
+- Socket permission checks now disconnect only the connection whose access check fails.
+- AI drawing tools (fully optional & disableable!!) are available for early testing on `alpha` branch and are planned for the next release.

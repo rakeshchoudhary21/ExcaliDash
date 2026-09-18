@@ -225,6 +225,7 @@ Backend base variables:
 - `ENABLE_PASSWORD_RESET` (`true` to enable)
 - `ENABLE_REFRESH_TOKEN_ROTATION` (`true`/`false`, default `true`)
 - `ENABLE_AUDIT_LOGGING` (`true`/`false`, default `false`)
+- `ENFORCE_HTTPS_REDIRECT` (`true`/`false`, default `true`) — when `FRONTEND_URL` uses `https://`, the backend auto-redirects plain-HTTP requests; set to `false` when the outer gateway already enforces HTTPS to avoid redirect loops
 - `BOOTSTRAP_SETUP_CODE_TTL_MS` (default `900000`)
 - `BOOTSTRAP_SETUP_CODE_MAX_ATTEMPTS` (default `10`)
 - `UPDATE_CHECK_OUTBOUND` (`true`/`false`/`1`/`yes`, default `true`)
@@ -235,6 +236,7 @@ Backend base variables:
 - `DISABLE_ONBOARDING_GATE` (`true` bypasses onboarding gate; not recommended)
 - `OIDC_PROVIDER_NAME` (default `OIDC`, optional unless OIDC mode enabled)
 - `OIDC_ISSUER_URL` (required in `hybrid`/`oidc_enforced`)
+- `OIDC_DISCOVERY_URL` (optional; override discovery endpoint for split-horizon DNS — backend fetches OIDC metadata from this URL while `OIDC_ISSUER_URL` stays as the public URL for issuer validation and browser redirects)
 - `OIDC_CLIENT_ID` (required in OIDC modes)
 - `OIDC_CLIENT_SECRET` (optional; required for confidential clients, omitted for public clients)
 - `OIDC_REDIRECT_URI` (required and HTTPS in production in OIDC modes)
@@ -271,6 +273,7 @@ E2E variables:
 - `ENABLE_PASSWORD_RESET`: enable/disable password reset flow.
 - `ENABLE_REFRESH_TOKEN_ROTATION`: control refresh-token rotation behavior.
 - `ENABLE_AUDIT_LOGGING`: enable/disable audit event logging.
+- `ENFORCE_HTTPS_REDIRECT`: disable built-in HTTP→HTTPS redirect when outer gateway handles it (set to `false`; default `true`).
 - `UPDATE_CHECK_OUTBOUND`: disable outbound version check traffic.
 - `DISABLE_ONBOARDING_GATE`: bypass first-run onboarding guard (not recommended in production).
 - `RUN_MIGRATIONS`: run migrations in backend container startup (`true` default).

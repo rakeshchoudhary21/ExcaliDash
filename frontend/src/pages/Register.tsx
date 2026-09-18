@@ -6,6 +6,7 @@ import { Logo } from '../components/Logo';
 import * as api from '../api';
 import { getPasswordPolicy, validatePassword } from '../utils/passwordPolicy';
 import { PasswordRequirements } from '../components/PasswordRequirements';
+import { AuthStatusErrorPanel } from '../components/AuthStatusErrorPanel';
 
 export const Register: React.FC = () => {
   const [email, setEmail] = useState('');
@@ -18,6 +19,9 @@ export const Register: React.FC = () => {
   const {
     register,
     authEnabled,
+    registrationEnabled,
+    authStatusError,
+    retryAuthStatus,
     oidcEnabled,
     oidcEnforced,
     oidcProvider,
@@ -51,10 +55,12 @@ export const Register: React.FC = () => {
       setCopiedBootstrapCmd(true);
       window.setTimeout(() => setCopiedBootstrapCmd(false), 1500);
     } catch {
+      // Clipboard access can be denied by the browser; the command remains visible.
     }
   };
 
   useEffect(() => {
+    if (authStatusError) return;
     if (authLoading || authEnabled === null) return;
     if (authOnboardingRequired) {
       navigate('/auth-setup', { replace: true });
@@ -68,10 +74,28 @@ export const Register: React.FC = () => {
       navigate('/', { replace: true });
       return;
     }
+    if (!bootstrapRequired && !registrationEnabled) {
+      navigate('/login', { replace: true });
+      return;
+    }
     if (isAuthenticated) {
       navigate('/', { replace: true });
     }
-  }, [authEnabled, authLoading, authOnboardingRequired, isAuthenticated, navigate, oidcEnforced]);
+  }, [
+    authEnabled,
+    authLoading,
+    authOnboardingRequired,
+    authStatusError,
+    bootstrapRequired,
+    isAuthenticated,
+    navigate,
+    oidcEnforced,
+    registrationEnabled,
+  ]);
+
+  if (authStatusError) {
+    return <AuthStatusErrorPanel message={authStatusError} onRetry={retryAuthStatus} fullScreen />;
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

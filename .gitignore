@@ -37,12 +37,19 @@ backend/src/generated/
 .env
 .env.local
 .env.production
+# frontend/.env.production is intentionally committed; keep this exception explicit
+!frontend/.env.production
 .env.staging
 
 # Build outputs
 frontend/dist/
 frontend/build/
 backend/dist/
+
+# Generated Excalidraw assets (copied from node_modules for runtime)
+frontend/public/excalidraw-assets/
+frontend/public/excalidraw-assets-dev/
+frontend/public/fonts/
 
 # E2E Testing
 e2e/node_modules/
