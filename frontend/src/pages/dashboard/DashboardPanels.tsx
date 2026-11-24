@@ -1,24 +1,24 @@
-import React from "react";
+import React, { memo } from "react";
 import clsx from "clsx";
 import { AlertTriangle, Folder, Inbox, Loader2, Trash2 } from "lucide-react";
 import { DrawingCard } from "../../components/DrawingCard";
 import type { Collection, DrawingSummary } from "../../types";
 
 type DragPreviewProps = {
-  drawings: DrawingSummary[];
+  preview: { drawings: DrawingSummary[]; count: number } | null;
 };
 
-export const DragPreview: React.FC<DragPreviewProps> = ({ drawings }) => (
+export const DragPreview: React.FC<DragPreviewProps> = ({ preview }) => (
   <div
     id="drag-preview"
     className="fixed top-[-1000px] left-[-1000px] w-[160px] aspect-[16/10] pointer-events-none"
   >
-    {drawings.length > 0 && (
+    {preview && (
       <div className="relative w-full h-full">
-        {drawings.slice(0, 3).map((drawing, index) => (
+        {preview.drawings.map((drawing, index) => (
           <div
             key={drawing.id}
-            className="absolute inset-0 bg-slate-50 border-2 border-black rounded-xl shadow-sm flex items-center justify-center overflow-hidden"
+            className="absolute inset-0 bg-slate-50 dark:bg-neutral-900 border-2 border-slate-800 dark:border-neutral-700 rounded-xl shadow-sm flex items-center justify-center overflow-hidden"
             style={{
               transform: `translate(${index * 4}px, ${index * 4}px)`,
               zIndex: 3 - index,
@@ -29,19 +29,19 @@ export const DragPreview: React.FC<DragPreviewProps> = ({ drawings }) => (
             <div className="absolute inset-0 opacity-[0.3] bg-[linear-gradient(to_right,#80808012_1px,transparent_1px),linear-gradient(to_bottom,#80808012_1px,transparent_1px)] [background-size:24px_24px]" />
             {drawing.preview ? (
               <div
-                className="w-full h-full p-2 flex items-center justify-center [&>svg]:w-auto [&>svg]:h-auto [&>svg]:max-w-full [&>svg]:max-h-full [&>svg]:drop-shadow-sm relative z-10"
+                className="drawing-preview w-full h-full p-2 flex items-center justify-center [&>svg]:w-auto [&>svg]:h-auto [&>svg]:max-w-full [&>svg]:max-h-full [&>svg]:drop-shadow-sm relative z-10"
                 dangerouslySetInnerHTML={{ __html: drawing.preview }}
               />
             ) : (
-              <div className="text-slate-300 relative z-10">
+              <div className="text-slate-300 dark:text-neutral-600 relative z-10">
                 <Folder size={24} />
               </div>
             )}
           </div>
         ))}
-        {drawings.length > 1 && (
+        {preview.count > 1 && (
           <div className="absolute -top-2 -right-2 bg-indigo-600 text-white text-xs font-bold w-6 h-6 rounded-full flex items-center justify-center border-2 border-white shadow-sm z-50">
-            {drawings.length}
+            {preview.count}
           </div>
         )}
       </div>
@@ -90,7 +90,7 @@ export const FileDropOverlay: React.FC<FileDropOverlayProps> = ({
       Drop files to import
     </h3>
     <p className="text-slate-500 text-base sm:text-lg max-w-sm sm:max-w-md text-center px-4">
-      Drop .excalidraw or .json files here to add them to
+      Drop .excalidash files here to import them into
       <span className="font-bold text-indigo-600 mx-1">{viewTitle}</span>
     </p>
   </div>
@@ -100,13 +100,13 @@ type DrawingsGridProps = {
   drawings: DrawingSummary[];
   collections: Collection[];
   selectedIds: Set<string>;
-  search: string;
+  emptySearch: string;
   isLoading: boolean;
   isDraggingFile: boolean;
   isTrashView: boolean;
   isSharedView: boolean;
   isSharedCollection: boolean;
-  currentCollection?: Collection;
+  sharedRole?: DrawingSummary["accessLevel"];
   onClearSearch: () => void;
   onToggleSelection: (id: string, event: React.MouseEvent) => void;
   onRename: (id: string, name: string) => void;
@@ -114,23 +114,23 @@ type DrawingsGridProps = {
   onHide: (id: string) => void;
   onDuplicate: (id: string) => void;
   onMoveToCollection: (id: string, collectionId: string | null) => void;
-  onOpenDrawing: (id: string) => void;
-  onMouseDown: (event: React.MouseEvent, id: string) => void;
+  onClick: (drawing: DrawingSummary, event: React.MouseEvent) => void;
   onDragStart: (event: React.DragEvent, id: string) => void;
-  onPreviewGenerated: (id: string, preview: string) => void;
+  onDragEnd: () => void;
+  onPreviewReady: (id: string, preview: string) => () => void;
 };
 
-export const DrawingsGrid: React.FC<DrawingsGridProps> = ({
+export const DrawingsGrid = memo(function DrawingsGrid({
   drawings,
   collections,
   selectedIds,
-  search,
+  emptySearch,
   isLoading,
   isDraggingFile,
   isTrashView,
   isSharedView,
   isSharedCollection,
-  currentCollection,
+  sharedRole,
   onClearSearch,
   onToggleSelection,
   onRename,
@@ -138,15 +138,20 @@ export const DrawingsGrid: React.FC<DrawingsGridProps> = ({
   onHide,
   onDuplicate,
   onMoveToCollection,
-  onOpenDrawing,
-  onMouseDown,
+  onClick,
   onDragStart,
-  onPreviewGenerated,
-}) => {
+  onDragEnd,
+  onPreviewReady,
+}: DrawingsGridProps) {
   if (isLoading && drawings.length === 0) {
     return (
-      <div className="flex justify-center items-center h-64 text-indigo-600">
+      <div
+        className="flex justify-center items-center h-64 text-indigo-600"
+        role="status"
+        aria-label="Loading drawings"
+      >
         <Loader2 size={32} className="animate-spin" />
+        <span className="sr-only">Loading drawings</span>
       </div>
     );
   }
@@ -160,78 +165,63 @@ export const DrawingsGrid: React.FC<DrawingsGridProps> = ({
       style={{ gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))" }}
     >
       {drawings.length === 0 ? (
-        <div className="col-span-full flex flex-col items-center justify-center py-16 sm:py-32 text-slate-400 dark:text-neutral-500 border-2 border-dashed border-slate-200 dark:border-neutral-700 rounded-3xl bg-slate-50/50 dark:bg-neutral-800/50">
-          <div className="w-20 h-20 bg-white dark:bg-slate-800 rounded-full shadow-sm border border-slate-100 dark:border-slate-700 flex items-center justify-center mb-6">
+        <div className="col-span-full flex flex-col items-center justify-center py-16 sm:py-32 text-slate-400 dark:text-neutral-500 border-2 border-dashed border-slate-300 dark:border-neutral-700 rounded-3xl bg-white/60 dark:bg-neutral-900/50">
+          <div className="w-20 h-20 bg-white dark:bg-neutral-800 rounded-full border-2 border-slate-200 dark:border-neutral-700 flex items-center justify-center mb-5 -rotate-6">
             {isTrashView ? (
               <Trash2
                 size={32}
-                className="text-slate-300 dark:text-slate-600"
+                className="text-slate-400 dark:text-neutral-500"
               />
             ) : (
-              <Inbox size={32} className="text-slate-300 dark:text-slate-600" />
+              <Inbox
+                size={32}
+                className="text-slate-400 dark:text-neutral-500"
+              />
             )}
           </div>
-          <p className="text-lg font-semibold text-slate-600 dark:text-slate-400">
+          <p className="text-lg font-bold text-slate-700 dark:text-neutral-200">
             {isTrashView ? "Your trash is empty" : "No drawings found"}
           </p>
           {!isTrashView && (
-            <p className="text-sm mt-2 text-slate-400 dark:text-neutral-500 max-w-xs text-center">
-              {search
-                ? `No results for "${search}"`
+            <p className="text-sm mt-1.5 text-slate-500 dark:text-neutral-400 max-w-xs text-center">
+              {emptySearch
+                ? `No results for "${emptySearch}"`
                 : "Create a new drawing to get started!"}
             </p>
           )}
-          {search && (
+          {emptySearch && (
             <button
               onClick={onClearSearch}
-              className="mt-4 text-indigo-600 dark:text-indigo-400 font-medium hover:underline text-sm"
+              className="ui-button-secondary mt-4"
             >
               Clear search
             </button>
           )}
         </div>
       ) : (
-        drawings.map((drawing) => {
-          const cardDrawing =
-            isSharedCollection && currentCollection?.sharedRole
-              ? { ...drawing, accessLevel: currentCollection.sharedRole }
-              : drawing;
-          return (
-            <DrawingCard
-              key={drawing.id}
-              drawing={cardDrawing}
-              collections={collections}
-              isSelected={selectedIds.has(drawing.id)}
-              isTrash={isTrashView}
-              isSharedCollection={isSharedCollection}
-              isShared={isSharedView || isSharedCollection}
-              onToggleSelection={(event) =>
-                onToggleSelection(drawing.id, event)
-              }
-              onRename={onRename}
-              onDelete={onDelete}
-              onHide={isSharedView ? onHide : undefined}
-              onDuplicate={onDuplicate}
-              onMoveToCollection={onMoveToCollection}
-              onClick={(id, event) => {
-                if (
-                  selectedIds.size > 0 ||
-                  event.shiftKey ||
-                  event.metaKey ||
-                  event.ctrlKey
-                ) {
-                  onToggleSelection(id, event);
-                } else {
-                  onOpenDrawing(id);
-                }
-              }}
-              onMouseDown={onMouseDown}
-              onDragStart={onDragStart}
-              onPreviewGenerated={onPreviewGenerated}
-            />
-          );
-        })
+        drawings.map((drawing) => (
+          <DrawingCard
+            key={drawing.id}
+            drawing={drawing}
+            sharedRole={sharedRole}
+            collections={collections}
+            isSelected={selectedIds.has(drawing.id)}
+            isTrash={isTrashView}
+            isSharedCollection={isSharedCollection}
+            isShared={isSharedView || isSharedCollection}
+            onToggleSelection={onToggleSelection}
+            onRename={onRename}
+            onDelete={onDelete}
+            onHide={isSharedView ? onHide : undefined}
+            onDuplicate={onDuplicate}
+            onMoveToCollection={onMoveToCollection}
+            onClick={onClick}
+            onDragStart={onDragStart}
+            onDragEnd={onDragEnd}
+            onPreviewReady={onPreviewReady}
+          />
+        ))
       )}
     </div>
   );
-};
+});

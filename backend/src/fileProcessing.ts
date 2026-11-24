@@ -14,12 +14,19 @@
  * because the shipped client rehydrates `/api/files/` refs.
  */
 import type { PrismaClient } from "./generated/client";
+import { randomUUID } from "node:crypto";
+import {
+  storedFileFilter,
+  storeDrawingFileOnce,
+  type StoredFileMetadata,
+} from "./drawingFileStore";
 import {
   isS3Enabled,
   getS3Config,
   uploadBuffer,
   getPublicUrl,
   buildS3Key,
+  deleteS3Object,
 } from "./s3";
 
 /**
@@ -38,6 +45,8 @@ export const MIME_TO_EXT: Record<string, string> = {
   "image/svg+xml": "svg",
 };
 
+const base64Header = /^data:([^;]+);base64,/;
+
 /**
  * Decode a base64 data URL into a Buffer and its MIME type.
  * Returns null if the string is not a valid data URL.
@@ -45,18 +54,70 @@ export const MIME_TO_EXT: Record<string, string> = {
 export const decodeDataURL = (
   dataURL: string,
 ): { buffer: Buffer; mimeType: string } | null => {
-  const match = dataURL.match(/^data:([^;]+);base64,(.+)$/s);
+  const match = dataURL.match(base64Header);
   if (!match) return null;
 
   const mimeType = match[1];
-  const base64 = match[2];
+  const base64 = dataURL.slice(match[0].length);
 
   try {
     const buffer = Buffer.from(base64, "base64");
-    return { buffer, mimeType };
+    return buffer.length > 0 ? { buffer, mimeType } : null;
   } catch {
     return null;
   }
+};
+
+/** Reclaim only this request's fresh generation when another row won. */
+const cleanupUnusedS3Upload = async (
+  freshKey: string,
+  stored: Pick<StoredFileMetadata, "storage" | "s3Key"> | null,
+): Promise<void> => {
+  if (stored?.storage === "s3" && stored.s3Key === freshKey) return;
+  try {
+    await deleteS3Object(freshKey);
+  } catch (error) {
+    // The winning upload remains valid even if compensation is unavailable.
+    console.warn("[files] Failed to cleanup unused S3 upload", {
+      freshKey,
+      error,
+    });
+  }
+};
+
+export const uploadDrawingFileToS3 = async (
+  prisma: Pick<PrismaClient, "$queryRaw" | "drawingFile">,
+  file: { drawingId: string; fileId: string; mimeType: string; s3Key: string },
+  buffer: Buffer,
+): Promise<StoredFileMetadata> => {
+  const { drawingId, fileId, s3Key, mimeType } = file;
+  let stored: StoredFileMetadata;
+  try {
+    await uploadBuffer(s3Key, buffer, mimeType);
+    stored = await storeDrawingFileOnce(prisma, {
+      ...file,
+      sizeBytes: buffer.length,
+      storage: "s3",
+      data: null,
+    });
+  } catch (error) {
+    try {
+      const winner = await prisma.drawingFile.findUnique({
+        where: { drawingId_fileId: { drawingId, fileId } },
+        select: { storage: true, s3Key: true },
+      });
+      await cleanupUnusedS3Upload(s3Key, winner);
+    } catch (lookupError) {
+      console.warn("[files] Failed to reconcile an S3 upload", {
+        s3Key,
+        error: lookupError,
+      });
+    }
+    throw error;
+  }
+
+  await cleanupUnusedS3Upload(s3Key, stored);
+  return stored;
 };
 
 /**
@@ -71,7 +132,7 @@ export const internDrawingFiles = async (
   files: Record<string, any>,
   userId: string,
   drawingId: string,
-  prisma: Pick<PrismaClient, "drawingFile">,
+  prisma: Pick<PrismaClient, "$queryRaw" | "drawingFile">,
 ): Promise<Record<string, any>> => {
   const s3Enabled = isS3Enabled();
   const cfg = s3Enabled ? getS3Config() : null;
@@ -83,86 +144,91 @@ export const internDrawingFiles = async (
   // networks.
   const UPLOAD_CONCURRENCY = 8;
 
-  const processFile = async ([fileId, file]: [string, any]): Promise<void> => {
+  const entries = Object.entries(files).filter(([fileId, file]) => {
     if (!VALID_FILE_ID.test(fileId)) {
       // Reject path-traversal candidates rather than silently storing them
       // under a forged key. Drop from output so the bad entry never reaches
       // the database either.
-      console.warn(`[files] Skipping file with invalid id: ${JSON.stringify(fileId)}`);
+      console.warn(
+        `[files] Skipping file with invalid id: ${JSON.stringify(fileId)}`,
+      );
       delete result[fileId];
-      return;
+      return false;
     }
 
     const dataURL: unknown = file?.dataURL;
-    if (typeof dataURL !== "string" || !dataURL.startsWith("data:")) {
-      // Not a base64 data URL — leave unchanged (https://, /api/files/, etc.)
-      return;
+    return typeof dataURL === "string" && base64Header.test(dataURL);
+  });
+
+  const processFile = async (
+    [fileId, file]: [string, any],
+    existing?: StoredFileMetadata,
+  ): Promise<void> => {
+    // File ids are immutable content hashes, just as on the raw upload route.
+    // A stale client's inline copy must not rewrite bytes used by the current
+    // scene or retained snapshots, even if its scene save later conflicts.
+    let stored = existing;
+    if (!stored) {
+      const decoded = decodeDataURL(file.dataURL);
+      if (!decoded) {
+        delete result[fileId];
+        return;
+      }
+      const { mimeType, buffer } = decoded;
+      const s3Key = s3Enabled
+        ? buildS3Key(
+            userId,
+            drawingId,
+            fileId,
+            MIME_TO_EXT[mimeType] ?? "bin",
+            randomUUID(),
+          )
+        : null;
+      stored = s3Key
+        ? await uploadDrawingFileToS3(
+            prisma,
+            { drawingId, fileId, mimeType, s3Key },
+            buffer,
+          )
+        : await storeDrawingFileOnce(prisma, {
+            drawingId,
+            fileId,
+            mimeType,
+            sizeBytes: buffer.length,
+            storage: "db",
+            s3Key: null,
+            data: buffer,
+          });
     }
-
-    const decoded = decodeDataURL(dataURL);
-    if (!decoded) return;
-
-    const sizeBytes = decoded.buffer.length;
-
-    if (s3Enabled) {
-      const ext = MIME_TO_EXT[decoded.mimeType] ?? "bin";
-      const s3Key = buildS3Key(userId, drawingId, fileId, ext);
-
-      await uploadBuffer(s3Key, decoded.buffer, decoded.mimeType);
-
-      // Drawing-scoped access URL: a file id alone would be ambiguous
-      // because the same content hash legitimately repeats across drawings.
-      const accessUrl = cfg?.publicUrl
-        ? getPublicUrl(s3Key)
-        : `/api/files/${drawingId}/${fileId}`;
-
-      await prisma.drawingFile.upsert({
-        where: { drawingId_fileId: { drawingId, fileId } },
-        create: {
-          drawingId,
-          fileId,
-          mimeType: decoded.mimeType,
-          sizeBytes,
-          storage: "s3",
-          s3Key,
-          data: null,
-        },
-        update: { storage: "s3", s3Key, data: null, mimeType: decoded.mimeType, sizeBytes },
-      });
-
-      result[fileId] = { ...file, dataURL: accessUrl };
-      return;
-    }
-
-    // Database-bytes mode: store the raw bytes inline in DrawingFile.data.
-    await prisma.drawingFile.upsert({
-      where: { drawingId_fileId: { drawingId, fileId } },
-      create: {
-        drawingId,
-        fileId,
-        mimeType: decoded.mimeType,
-        sizeBytes,
-        storage: "db",
-        s3Key: null,
-        data: decoded.buffer,
-      },
-      update: {
-        storage: "db",
-        s3Key: null,
-        data: decoded.buffer,
-        mimeType: decoded.mimeType,
-        sizeBytes,
-      },
-    });
-
-    result[fileId] = { ...file, dataURL: `/api/files/${drawingId}/${fileId}` };
+    result[fileId] = {
+      ...file,
+      mimeType: stored.mimeType,
+      dataURL:
+        cfg?.publicUrl && stored.storage === "s3" && stored.s3Key
+          ? getPublicUrl(stored.s3Key)
+          : `/api/files/${drawingId}/${fileId}`,
+    };
   };
 
-  const entries = Object.entries(files);
-  for (let i = 0; i < entries.length; i += UPLOAD_CONCURRENCY) {
-    await Promise.all(
-      entries.slice(i, i + UPLOAD_CONCURRENCY).map(processFile),
-    );
+  const LOOKUP_BATCH_SIZE = 256;
+  for (let i = 0; i < entries.length; i += LOOKUP_BATCH_SIZE) {
+    const batch = entries.slice(i, i + LOOKUP_BATCH_SIZE);
+    const stored = await prisma.drawingFile.findMany({
+      where: {
+        drawingId,
+        fileId: { in: batch.map(([fileId]) => fileId) },
+        ...storedFileFilter,
+      },
+      select: { fileId: true, mimeType: true, storage: true, s3Key: true },
+    });
+    const byId = new Map(stored.map((row) => [row.fileId, row]));
+    for (let j = 0; j < batch.length; j += UPLOAD_CONCURRENCY) {
+      await Promise.all(
+        batch
+          .slice(j, j + UPLOAD_CONCURRENCY)
+          .map((entry) => processFile(entry, byId.get(entry[0]))),
+      );
+    }
   }
 
   return result;
@@ -180,6 +246,8 @@ export const internDrawingFiles = async (
  * already stored (the diff between Drawing.files's processed entries
  * and the preview field gets ever larger over time).
  *
+ * Also rebase managed references when duplicating a drawing so its preview
+ * remains usable after the source is deleted or stops being shared.
  * Best-effort string substitution: works because the same dataURL
  * string is character-identical in both `files[fileId].dataURL` and
  * the preview SVG's `<image href="...">` attribute. If frontend
@@ -202,8 +270,7 @@ export const rewritePreviewForInternedFiles = (
       !processed ||
       typeof original.dataURL !== "string" ||
       typeof processed.dataURL !== "string" ||
-      original.dataURL === processed.dataURL ||
-      !original.dataURL.startsWith("data:")
+      original.dataURL === processed.dataURL
     ) {
       continue;
     }

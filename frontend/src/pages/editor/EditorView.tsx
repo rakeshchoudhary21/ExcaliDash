@@ -1,4 +1,6 @@
 import React from "react";
+import type { DrawingSnapshotFull } from "../../api";
+import { HistoryPreviewCanvas } from "./HistoryPreviewCanvas";
 import { Excalidraw, MainMenu } from "@excalidraw/excalidraw";
 import {
   ArrowLeft,
@@ -12,16 +14,14 @@ import {
 } from "lucide-react";
 import clsx from "clsx";
 import { Toaster } from "sonner";
-import {
-  LanguageSelector,
-} from "../../components/LanguageSelector";
+import { LanguageSelector } from "../../components/LanguageSelector";
+import { InlineEditInput } from "../../components/InlineEditInput";
 import { GridStepSelector } from "../../components/GridStepSelector";
+import { ShareModal } from "../../components/ShareModal";
+import { UserAvatar as ProfileAvatar } from "../../components/UserAvatar";
 import type { UserIdentity } from "../../utils/identity";
-import { UIOptions } from "./shared";
-
-interface Peer extends UserIdentity {
-  isActive: boolean;
-}
+import { UIOptions, validateEmbeddableUrl } from "./shared";
+import type { Peer } from "./useEditorCollaboration";
 
 type EditorViewProps = {
   id?: string;
@@ -33,6 +33,10 @@ type EditorViewProps = {
   editorContainerRef: React.RefObject<HTMLDivElement>;
   initialData: any;
   isHeaderVisible: boolean;
+  isHistoryOpen: boolean;
+  historyPreview: DrawingSnapshotFull | null;
+  historyButtonRef: React.RefObject<HTMLButtonElement>;
+  shareButtonRef: React.RefObject<HTMLButtonElement>;
   isRenaming: boolean;
   isSavingOnLeave: boolean;
   isSceneLoading: boolean;
@@ -41,51 +45,88 @@ type EditorViewProps = {
   me: UserIdentity;
   newName: string;
   peers: Peer[];
+  followedUserId: string | null;
+  onToggleFollow: (peer: Peer) => void;
   theme: string;
   onBackClick: () => void;
-  onCanvasChange: (elements: readonly any[], appState: any, files?: Record<string, any>) => void;
+  onBackIntent: () => void;
+  onCanvasChange: (
+    elements: readonly any[],
+    appState: any,
+    files?: Record<string, any>,
+  ) => void;
   onCanvasDropCapture: (event: React.DragEvent<HTMLDivElement>) => void;
   onExportClick: () => void;
   onLibraryChange: (items: readonly any[]) => void;
   onNavigateHome: () => void;
   onNewNameChange: (value: string) => void;
   onPointerUpdate: (payload: any) => void;
-  onRenameBlur: () => void;
+  onRenameCancel: () => void;
   onRenameStart: () => void;
-  onRenameSubmit: (event: React.FormEvent) => void;
+  onRenameSubmit: () => void;
   onSetExcalidrawAPI: (api: any) => void;
   onSetLangCode: (langCode: string) => void;
   gridStep: number;
   onSetGridStep: (gridStep: number) => void;
   onShareOpen: () => void;
+  isShareOpen: boolean;
+  onCloseShare: () => void;
   onHistoryOpen: () => void;
   onToggleAutoHide: () => void;
+  onToggleTheme: () => void;
 };
 
-const UserAvatar = ({
+const CollaboratorAvatar = ({
   user,
   label,
   inactive = false,
+  followed = false,
+  onClick,
 }: {
   user: UserIdentity;
   label: string;
   inactive?: boolean;
-}) => (
-  <div className="relative group">
-    <div
+  followed?: boolean;
+  onClick?: () => void;
+}) => {
+  const title = onClick
+    ? `${followed ? "Stop following" : "Follow"} ${label}`
+    : label;
+  const avatar = (
+    <ProfileAvatar
+      name={user.name}
+      size="toolbar"
       className={clsx(
-        "w-9 h-9 rounded-xl flex items-center justify-center text-sm font-bold text-white shadow-sm transition-all duration-300",
+        "transition-all duration-300",
         inactive && "opacity-30 grayscale",
       )}
-      style={{ backgroundColor: user.color }}
-    >
-      {user.initials}
+    />
+  );
+  return (
+    <div className="relative group" data-testid="collaborator-avatar">
+      {onClick ? (
+        <button
+          type="button"
+          onClick={onClick}
+          aria-pressed={followed}
+          aria-label={title}
+          className={clsx(
+            "block rounded-[38%]",
+            followed &&
+              "ring-2 ring-indigo-500 ring-offset-2 dark:ring-offset-neutral-900",
+          )}
+        >
+          {avatar}
+        </button>
+      ) : (
+        avatar
+      )}
+      <div className="pointer-events-none absolute right-0 top-full z-50 mt-2 whitespace-nowrap rounded-lg bg-slate-900 px-2 py-1 text-xs text-white opacity-0 transition-opacity group-hover:opacity-100">
+        {title}
+      </div>
     </div>
-    <div className="absolute top-full mt-2 right-0 bg-gray-900 text-white text-xs py-1 px-2 rounded whitespace-nowrap z-50 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity">
-      {label}
-    </div>
-  </div>
-);
+  );
+};
 
 export const EditorView: React.FC<EditorViewProps> = ({
   id,
@@ -97,6 +138,10 @@ export const EditorView: React.FC<EditorViewProps> = ({
   editorContainerRef,
   initialData,
   isHeaderVisible,
+  isHistoryOpen,
+  historyPreview,
+  historyButtonRef,
+  shareButtonRef,
   isRenaming,
   isSavingOnLeave,
   isSceneLoading,
@@ -105,8 +150,11 @@ export const EditorView: React.FC<EditorViewProps> = ({
   me,
   newName,
   peers,
+  followedUserId,
+  onToggleFollow,
   theme,
   onBackClick,
+  onBackIntent,
   onCanvasChange,
   onCanvasDropCapture,
   onExportClick,
@@ -114,7 +162,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
   onNavigateHome,
   onNewNameChange,
   onPointerUpdate,
-  onRenameBlur,
+  onRenameCancel,
   onRenameStart,
   onRenameSubmit,
   onSetExcalidrawAPI,
@@ -122,19 +170,33 @@ export const EditorView: React.FC<EditorViewProps> = ({
   gridStep,
   onSetGridStep,
   onShareOpen,
+  isShareOpen,
+  onCloseShare,
   onHistoryOpen,
   onToggleAutoHide,
+  onToggleTheme,
 }) => (
-  <div className="h-screen flex flex-col bg-white dark:bg-neutral-950 overflow-hidden">
+  <div
+    className="h-screen flex flex-col bg-white dark:bg-neutral-950 overflow-hidden"
+    onKeyDownCapture={(event) => {
+      if (event.altKey && event.shiftKey && event.code === "KeyD") {
+        event.preventDefault();
+        event.stopPropagation();
+        onToggleTheme();
+      }
+    }}
+  >
     <header
       className={clsx(
-        "h-16 bg-white dark:bg-neutral-900 border-b border-gray-200 dark:border-neutral-800 flex items-center px-4 justify-between z-10 fixed top-0 left-0 right-0 transition-transform duration-300",
-        isHeaderVisible ? "translate-y-0" : "-translate-y-full",
+        "h-16 bg-white dark:bg-neutral-900 border-b border-gray-200 dark:border-neutral-800 flex items-center px-4 justify-between z-10 fixed top-0 left-0 right-0 transition-all duration-300",
+        isHeaderVisible || isShareOpen ? "translate-y-0" : "-translate-y-full",
       )}
     >
       <div className="flex items-center gap-4">
         <button
           onClick={onBackClick}
+          onPointerEnter={onBackIntent}
+          onFocus={onBackIntent}
           disabled={isSavingOnLeave}
           className={`flex items-center gap-2 p-2 hover:bg-gray-100 dark:hover:bg-neutral-800 rounded-full text-gray-600 dark:text-gray-300 disabled:opacity-50 disabled:cursor-wait transition-all duration-200 ${isSavingOnLeave ? "pr-4" : ""}`}
         >
@@ -148,17 +210,15 @@ export const EditorView: React.FC<EditorViewProps> = ({
           )}
         </button>
         {isRenaming ? (
-          <form onSubmit={onRenameSubmit}>
-            <input
-              autoFocus
-              type="text"
-              value={newName}
-              onChange={(e) => onNewNameChange(e.target.value)}
-              onBlur={onRenameBlur}
-              className="font-medium text-gray-900 dark:text-white bg-transparent px-2 py-1 border-2 border-indigo-500 rounded-md outline-none min-w-[200px]"
-              style={{ width: `${Math.max(200, newName.length * 9 + 20)}px` }}
-            />
-          </form>
+          <InlineEditInput
+            aria-label="Drawing name"
+            value={newName}
+            onChange={(e) => onNewNameChange(e.target.value)}
+            onCommit={onRenameSubmit}
+            onCancel={onRenameCancel}
+            className="font-medium text-gray-900 dark:text-white bg-transparent px-2 py-1 border-2 border-indigo-500 rounded-md outline-none min-w-[200px]"
+            style={{ width: `${Math.max(200, newName.length * 9 + 20)}px` }}
+          />
         ) : (
           <h1
             className="font-medium text-gray-900 dark:text-white px-2 py-1 hover:bg-gray-100 dark:hover:bg-neutral-800 rounded cursor-text"
@@ -186,58 +246,88 @@ export const EditorView: React.FC<EditorViewProps> = ({
         ) : null}
         {canEdit && id ? (
           <button
+            ref={historyButtonRef}
             onClick={onHistoryOpen}
-            className="p-2 hover:bg-gray-100 dark:hover:bg-neutral-800 rounded-lg text-gray-600 dark:text-gray-300 transition-colors"
+            className="ui-toolbar-button"
             title="Version History"
           >
             <History size={20} />
           </button>
         ) : null}
         {accessLevel === "owner" && id ? (
-          <button
-            onClick={onShareOpen}
-            className="p-2 hover:bg-gray-100 dark:hover:bg-neutral-800 rounded-lg text-gray-600 dark:text-gray-300 transition-colors"
-            title="Share"
-          >
-            <Share2 size={20} />
-          </button>
+          <div className="relative inline-flex">
+            <button
+              ref={shareButtonRef}
+              onClick={onShareOpen}
+              className="ui-toolbar-button"
+              title="Share"
+            >
+              <Share2 size={20} />
+            </button>
+          </div>
         ) : null}
         <button
           onClick={onToggleAutoHide}
-          className="p-2 hover:bg-gray-100 dark:hover:bg-neutral-800 rounded-lg text-gray-600 dark:text-gray-300 transition-colors"
+          className="ui-toolbar-button"
           title={autoHideEnabled ? "Disable auto-hide" : "Enable auto-hide"}
         >
-          {autoHideEnabled ? <ChevronUp size={20} /> : <ChevronDown size={20} />}
+          {autoHideEnabled ? (
+            <ChevronUp size={20} />
+          ) : (
+            <ChevronDown size={20} />
+          )}
         </button>
         <div className="h-6 w-px bg-gray-300 dark:bg-gray-700" />
         <button
           onClick={onExportClick}
-          className="p-2 hover:bg-gray-100 dark:hover:bg-neutral-800 rounded-lg text-gray-600 dark:text-gray-300 transition-colors"
+          className="ui-toolbar-button"
           title="Export drawing"
         >
           <Download size={20} />
         </button>
         <div className="h-6 w-px bg-gray-300 dark:bg-gray-700" />
         <div className="flex items-center">
-          <UserAvatar user={me} label={`${me.name} (You)`} />
-          <div className="h-6 w-px bg-gray-300 dark:bg-gray-700 mx-2" />
-          <div className="flex items-center gap-2">
-            {peers.map((peer) => (
-              <UserAvatar
-                key={peer.id}
-                user={peer}
-                label={peer.name}
-                inactive={!peer.isActive}
-              />
-            ))}
-          </div>
+          <CollaboratorAvatar user={me} label={`${me.name} (You)`} />
+          {peers.length > 0 ? (
+            <>
+              <div className="h-6 w-px bg-gray-300 dark:bg-gray-700 mx-2" />
+              <div className="flex items-center gap-2">
+                {peers.map((peer) => (
+                  <CollaboratorAvatar
+                    key={peer.id}
+                    user={peer}
+                    label={peer.name}
+                    inactive={!peer.isActive}
+                    followed={peer.id === followedUserId}
+                    onClick={() => onToggleFollow(peer)}
+                  />
+                ))}
+              </div>
+            </>
+          ) : null}
         </div>
       </div>
     </header>
+    {accessLevel === "owner" && id ? (
+      <ShareModal
+        drawingId={id}
+        drawingName={drawingName}
+        isOpen={isShareOpen}
+        onClose={onCloseShare}
+        anchorRef={shareButtonRef}
+      />
+    ) : null}
     <div
       ref={editorContainerRef}
-      className="flex-1 w-full relative transition-all duration-300"
-      onDropCapture={onCanvasDropCapture}
+      className="relative w-full flex-1"
+      onDropCapture={(event) => {
+        if (isHistoryOpen) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        onCanvasDropCapture(event);
+      }}
       style={{
         height: isHeaderVisible ? "calc(100vh - 4rem)" : "100vh",
         marginTop: isHeaderVisible ? "4rem" : "0",
@@ -253,10 +343,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
               {loadError}
             </p>
           </div>
-          <button
-            onClick={onNavigateHome}
-            className="px-4 py-2 rounded-lg border-2 border-black dark:border-neutral-700 bg-white dark:bg-neutral-900 text-gray-900 dark:text-gray-100 font-semibold hover:bg-gray-50 dark:hover:bg-neutral-800 transition-colors"
-          >
+          <button onClick={onNavigateHome} className="ui-button-secondary px-4">
             Back to dashboard
           </button>
         </div>
@@ -271,10 +358,13 @@ export const EditorView: React.FC<EditorViewProps> = ({
           onLibraryChange={onLibraryChange}
           excalidrawAPI={onSetExcalidrawAPI}
           UIOptions={UIOptions}
-          viewModeEnabled={!canEdit}
+          validateEmbeddable={validateEmbeddableUrl}
+          viewModeEnabled={!canEdit || isHistoryOpen}
         >
           <MainMenu>
-            <MainMenu.DefaultItems.ToggleTheme />
+            <MainMenu.Item onSelect={onToggleTheme} shortcut="Shift+Alt+D">
+              {theme === "dark" ? "Light mode" : "Dark mode"}
+            </MainMenu.Item>
             <MainMenu.DefaultItems.SaveAsImage />
             <MainMenu.DefaultItems.ClearCanvas />
             <MainMenu.DefaultItems.ChangeCanvasBackground />
@@ -295,6 +385,13 @@ export const EditorView: React.FC<EditorViewProps> = ({
           </span>
         </div>
       )}
+      {historyPreview ? (
+        <HistoryPreviewCanvas
+          snapshot={historyPreview}
+          theme={theme}
+          langCode={langCode}
+        />
+      ) : null}
       <Toaster position="bottom-center" />
     </div>
   </div>

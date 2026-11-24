@@ -1,3 +1,9 @@
+import { blobToDataUrl } from "./dataUrls";
+
+type ScheduleFileFetch = (
+  fetchFile: () => Promise<string | null>,
+) => Promise<string | null>;
+
 /**
  * S3-mode file rehydration.
  *
@@ -20,7 +26,7 @@
  * is not already an inline `data:` URL and points at our file endpoint or an
  * absolute http(s) URL (public S3).
  */
-const isRehydratableRef = (value: unknown): value is string =>
+export const isRehydratableRef = (value: unknown): value is string =>
   typeof value === "string" &&
   value.length > 0 &&
   !value.startsWith("data:") &&
@@ -35,15 +41,6 @@ export const filesNeedRehydration = (
   );
 };
 
-const blobToDataUrl = (blob: Blob): Promise<string> =>
-  new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () =>
-      reject(reader.error ?? new Error("Failed to read blob"));
-    reader.readAsDataURL(blob);
-  });
-
 /**
  * Fetch a stored file reference and return it as a base64 `data:` URL, or null
  * on any failure (network error, non-2xx, unreadable body). Best-effort: a
@@ -53,24 +50,28 @@ const blobToDataUrl = (blob: Blob): Promise<string> =>
 const fetchAsDataUrl = async (
   url: string,
   mimeType: unknown,
+  fallbackUrl?: string,
+  signal?: AbortSignal,
 ): Promise<string | null> => {
   try {
-    const response = await fetch(url, { credentials: "same-origin" });
+    const options: RequestInit = { credentials: "same-origin" };
+    if (signal) options.signal = signal;
+    let response = await fetch(url, options);
+    if (response.status === 404 && fallbackUrl) {
+      response = await fetch(fallbackUrl, options);
+    }
     if (!response.ok) return null;
     const blob = await response.blob();
-    const dataUrl = await blobToDataUrl(blob);
-    // When the response has no (or a generic) Content-Type the resulting MIME
-    // is empty / application/octet-stream, which Excalidraw cannot decode as an
-    // image. Repair it from the file's declared image mimeType when we have one.
-    const producedMime = /^data:([^;,]*)[;,]/.exec(dataUrl)?.[1] ?? "";
+    if (signal?.aborted) return null;
+    // Supply a missing image Content-Type before encoding the data URL.
     if (
-      !/^image\//i.test(producedMime) &&
+      !/^image\//i.test(blob.type) &&
       typeof mimeType === "string" &&
       /^image\//i.test(mimeType)
     ) {
-      return dataUrl.replace(/^data:[^;,]*(;base64,)/i, `data:${mimeType}$1`);
+      return await blobToDataUrl(blob.slice(0, blob.size, mimeType));
     }
-    return dataUrl;
+    return await blobToDataUrl(blob);
   } catch {
     return null;
   }
@@ -88,28 +89,80 @@ const fetchAsDataUrl = async (
  */
 export const rehydrateFilesFromUrls = async (
   files: Record<string, any> | null | undefined,
+  signal?: AbortSignal,
+  scheduleFetch?: ScheduleFileFetch,
 ): Promise<Record<string, any>> => {
   if (!files || typeof files !== "object") return files ?? {};
   if (!filesNeedRehydration(files)) return files;
 
   const result: Record<string, any> = { ...files };
-  const entries = Object.entries(files).filter(([, file]) =>
-    isRehydratableRef((file as any)?.dataURL),
-  );
-
-  await Promise.all(
-    entries.map(async ([fileId, file]) => {
-      const dataURL = await fetchAsDataUrl(
-        (file as any).dataURL,
-        (file as any)?.mimeType,
-      );
-      if (dataURL) {
-        result[fileId] = { ...(file as any), dataURL };
-      }
-    }),
+  await rehydrateFilesProgressive(
+    files,
+    (fileId, file) => {
+      result[fileId] = file;
+    },
+    undefined,
+    signal,
+    scheduleFetch,
   );
 
   return result;
+};
+
+/**
+ * Strict rehydration for portable .excalidraw downloads. Route managed files
+ * through the authenticated same-origin endpoint (also avoiding public-S3
+ * CORS requirements). HTTP(S) references may instead be unmanaged imported
+ * images: when the endpoint returns 404, try their original URL. Reject the
+ * export if any reference remains.
+ */
+export const rehydrateFilesForExport = async (
+  files: Record<string, any> | null | undefined,
+  drawingId: string,
+): Promise<Record<string, any>> => {
+  if (!files || typeof files !== "object") return {};
+
+  const hydrated = { ...files };
+  const entries = Object.entries(files).filter(([, file]) =>
+    isRehydratableRef(file?.dataURL),
+  );
+  for (let i = 0; i < entries.length; i += REHYDRATE_CONCURRENCY) {
+    await Promise.all(
+      entries
+        .slice(i, i + REHYDRATE_CONCURRENCY)
+        .map(async ([fileId, file]) => {
+          const originalUrl = file.dataURL as string;
+          // No file-store metadata reaches the client for public S3 URLs.
+          // Probe the managed endpoint first; only a missing file permits
+          // fallback, never an auth/server/network failure. Explicit managed
+          // /api/files references must stay on the authenticated endpoint.
+          const fallbackUrl = /^https?:\/\//i.test(originalUrl)
+            ? originalUrl
+            : undefined;
+          const dataURL = await fetchAsDataUrl(
+            `/api/files/${encodeURIComponent(drawingId)}/${encodeURIComponent(fileId)}`,
+            file.mimeType,
+            fallbackUrl,
+          );
+          if (dataURL) hydrated[fileId] = { ...file, dataURL };
+        }),
+    );
+  }
+  const unresolved = Object.entries(hydrated)
+    .filter(
+      ([, file]) =>
+        typeof file?.dataURL === "string" &&
+        file.dataURL.length > 0 &&
+        !file.dataURL.startsWith("data:"),
+    )
+    .map(([fileId]) => fileId);
+
+  if (unresolved.length > 0) {
+    throw new Error(
+      `Could not bundle ${unresolved.length} drawing image(s): ${unresolved.join(", ")}`,
+    );
+  }
+  return hydrated;
 };
 
 /**
@@ -136,6 +189,8 @@ export const rehydrateFilesProgressive = async (
   files: Record<string, any> | null | undefined,
   onFileReady: (fileId: string, file: Record<string, any>) => void,
   isCancelled?: () => boolean,
+  signal?: AbortSignal,
+  scheduleFetch?: ScheduleFileFetch,
 ): Promise<void> => {
   if (!files || typeof files !== "object") return;
   const entries = Object.entries(files).filter(([, file]) =>
@@ -146,13 +201,14 @@ export const rehydrateFilesProgressive = async (
   let cursor = 0;
   const worker = async () => {
     while (cursor < entries.length) {
-      if (isCancelled?.()) return;
+      if (signal?.aborted || isCancelled?.()) return;
       const [fileId, file] = entries[cursor++];
-      const dataURL = await fetchAsDataUrl(
-        (file as any).dataURL,
-        (file as any)?.mimeType,
-      );
-      if (isCancelled?.()) return;
+      const fetchFile = () =>
+        fetchAsDataUrl(file.dataURL, file.mimeType, undefined, signal);
+      const dataURL = await (scheduleFetch
+        ? scheduleFetch(fetchFile)
+        : fetchFile());
+      if (signal?.aborted || isCancelled?.()) return;
       if (dataURL) {
         onFileReady(fileId, { ...(file as any), dataURL });
       }

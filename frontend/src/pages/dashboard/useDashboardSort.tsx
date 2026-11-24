@@ -1,7 +1,10 @@
 import React from "react";
 import { Calendar, Clock, FileText } from "lucide-react";
 import type { DrawingSortField, SortDirection } from "../../api";
-import { usePreference, usePreferences } from "../../context/PreferencesContext";
+import {
+  usePreference,
+  useUpdatePreferences,
+} from "../../context/PreferencesContext";
 
 const DEFAULT_SORT_FIELD: DrawingSortField = "updatedAt";
 const DEFAULT_SORT_DIRECTION: SortDirection = "desc";
@@ -25,7 +28,7 @@ const sortOptions: {
 export const useDashboardSort = () => {
   // Server-backed via the shared preferences context, which owns the
   // no-clobber-on-first-mount gate and refetch-on-user-change behavior.
-  const { updatePreferences } = usePreferences();
+  const updatePreferences = useUpdatePreferences();
   const [field] = usePreference("dashboardSortField", DEFAULT_SORT_FIELD);
   const [direction] = usePreference(
     "dashboardSortDirection",

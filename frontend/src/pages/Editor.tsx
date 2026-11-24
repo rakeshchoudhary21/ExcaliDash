@@ -1,3 +1,5 @@
+import "@excalidraw/excalidraw/index.css";
+import * as api from "../api";
 import React, { useCallback, useEffect, useState, useRef } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { getInitialLangCode } from "../components/LanguageSelector";
@@ -22,52 +24,65 @@ import { useEditorBroadcast } from "./editor/useEditorBroadcast";
 import { useEditorFileUploads } from "./editor/useEditorFileUploads";
 import { useEditorSceneApi } from "./editor/useEditorSceneApi";
 import { useEditorGridStep } from "./editor/useEditorGridStep";
+import { useKeyboardLayoutFix } from "./editor/useKeyboardLayoutFix";
 import { DEFAULT_GRID_STEP } from "../components/GridStepSelector";
 
 export const Editor: React.FC = () => {
-  return <ExcalidrawEditor />;
+  const { id } = useParams<{ id: string }>();
+  // Keep a departing drawing's queue and refs alive for its unmount flush,
+  // while the next drawing starts with its own scene, version and permissions.
+  return <ExcalidrawEditor key={id} />;
 };
 
 const ExcalidrawEditor: React.FC = () => {
+  useKeyboardLayoutFix();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const location = useLocation();
-  const { theme } = useTheme();
+  const { theme, toggleTheme } = useTheme();
   const { user } = useAuth();
   const [accessLevel, setAccessLevel] = useState<
     "none" | "view" | "edit" | "owner"
   >("none");
   const canEdit = accessLevel === "edit" || accessLevel === "owner";
-  const [drawingName, setDrawingName] = useState("Drawing Editor");
+  const [drawingName, setDrawingName] = useState(() =>
+    typeof location.state?.drawingName === "string"
+      ? location.state.drawingName
+      : "Drawing Editor",
+  );
   const [isRenaming, setIsRenaming] = useState(false);
   const [newName, setNewName] = useState("");
   const [initialData, setInitialData] = useState<any>(null);
   const [isSceneLoading, setIsSceneLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isSavingOnLeave, setIsSavingOnLeave] = useState(false);
-  const { autoHideEnabled, setAutoHideEnabled } = useEditorAutoHide(id);
+  const [editorAutoHide] = usePreference("editorAutoHide", false);
+  const [appendDroppedDrawings] = usePreference("appendDroppedDrawings", false);
+  const { autoHideEnabled, setAutoHideEnabled } = useEditorAutoHide(
+    id,
+    editorAutoHide,
+  );
   const [isShareOpen, setIsShareOpen] = useState(false);
-  const [langCode, setLangCode] = usePreference("language", getInitialLangCode());
+  const [langCode, setLangCode] = usePreference(
+    "language",
+    getInitialLangCode(),
+  );
   const [gridStep, setGridStep] = usePreference("gridStep", DEFAULT_GRID_STEP);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
-  const previewBackup = useRef<{
-    elements: readonly any[];
-    appState: any;
-    files: any;
-  } | null>(null);
+  const historyButtonRef = useRef<HTMLButtonElement>(null);
+  const shareButtonRef = useRef<HTMLButtonElement>(null);
+  const [historyPreview, setHistoryPreview] =
+    useState<api.DrawingSnapshotFull | null>(null);
   const { isHeaderVisible, setIsHeaderVisible } = useEditorChrome({
     drawingName,
     autoHideEnabled,
     isRenaming,
+    isShareOpen,
   });
   const me: UserIdentity = useEditorIdentity(user);
   const [isReady, setIsReady] = useState(false);
-  const {
-    computeElementOrderSig,
-    elementVersionMap,
-    hasElementChanged,
-    recordElementVersion,
-  } = useEditorElementTracking();
+  const { elementVersionMap, hasElementChanged, recordElementVersion } =
+    useEditorElementTracking();
   const isBootstrappingScene = useRef(true);
   const hasHydratedInitialScene = useRef(false);
   const isUnmounting = useRef(false);
@@ -75,7 +90,7 @@ const ExcalidrawEditor: React.FC = () => {
   const initialSceneElementsRef = useRef<readonly any[]>([]);
   const latestFilesRef = useRef<any>(null);
   const lastSyncedFilesRef = useRef<Record<string, any>>({});
-  const lastSyncedElementOrderSigRef = useRef<string>("");
+  const lastSyncedElementOrderRef = useRef<readonly string[] | null>(null);
   const lastPersistedFilesRef = useRef<Record<string, any>>({});
   // fileId -> stored ref URL for images uploaded via the per-file endpoint.
   const uploadedFileRefsRef = useRef<Record<string, string>>({});
@@ -94,7 +109,12 @@ const ExcalidrawEditor: React.FC = () => {
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const suspiciousBlankLoadRef = useRef(false);
   const hasSceneChangesSinceLoadRef = useRef(false);
-  const lastLocalChangeAtRef = useRef<number>(0);
+  const localSceneRevisionRef = useRef(0);
+  const savedSceneRevisionRef = useRef(0);
+  const markSceneChanged = useCallback(() => {
+    hasSceneChangesSinceLoadRef.current = true;
+    localSceneRevisionRef.current++;
+  }, []);
   const editorContainerRef = useRef<HTMLDivElement>(null);
   const excalidrawAPI = useRef<any>(null);
   const { resolveSafeSnapshot, normalizeImageElementStatus } =
@@ -115,46 +135,56 @@ const ExcalidrawEditor: React.FC = () => {
       replace: true,
     });
   }, [id, location.hash, location.pathname, location.search, navigate]);
-  const { peers, socketMeRef, socketRef, isSyncing, onPointerUpdate } =
-    useEditorCollaboration({
-      drawingId: id,
-      me,
-      isReady,
-      excalidrawAPI,
-      editorContainerRef,
-      lastSyncedFilesRef,
-      lastSyncedElementOrderSigRef,
-      latestElementsRef,
-      latestFilesRef,
-      computeElementOrderSig,
-      recordElementVersion,
-      onAccessDenied: handleSocketAccessDenied,
-    });
+  const handleReadOnly = useCallback(() => setAccessLevel("view"), []);
+  const {
+    peers,
+    followedUserId,
+    toggleFollow,
+    socketMeRef,
+    socketRef,
+    isSyncing,
+    onPointerUpdate,
+  } = useEditorCollaboration({
+    drawingId: id,
+    me,
+    isReady,
+    excalidrawAPI,
+    lastSyncedFilesRef,
+    lastSyncedElementOrderRef,
+    latestElementsRef,
+    latestFilesRef,
+    recordElementVersion,
+    onAccessDenied: handleSocketAccessDenied,
+    currentDrawingVersionRef,
+    onReadOnly: handleReadOnly,
+    latestAppStateRef,
+  });
   const { scanNow: scanFileUploads } = useEditorFileUploads({
+    canEdit,
     drawingId: id,
     isReady,
     excalidrawAPI,
-    isSyncing,
     latestFiles: latestFilesRef,
     uploadedRefs: uploadedFileRefsRef,
   });
-  const { emitFilesDeltaIfNeeded, setExcalidrawAPI } = useEditorSceneApi({
-    drawingId: id,
-    excalidrawAPIRef: excalidrawAPI,
-    isSyncing,
-    socketRef,
-    socketMeRef,
-    lastSyncedFilesRef,
-    latestFilesRef,
-    latestElementsRef,
-    latestAppStateRef,
-    debouncedSaveRef,
-    hasSceneChangesSinceLoadRef,
-    uploadedRefs: uploadedFileRefsRef,
-    scanFileUploads,
-    setIsReady,
-  });
-  useLibraryImportFromUrl({ excalidrawAPIRef: excalidrawAPI, isReady, user });
+  const { emitFilesDeltaIfNeeded, fitInitialScene, setExcalidrawAPI } =
+    useEditorSceneApi({
+      canEdit,
+      drawingId: id,
+      excalidrawAPIRef: excalidrawAPI,
+      isSyncing,
+      socketRef,
+      socketMeRef,
+      lastSyncedFilesRef,
+      latestFilesRef,
+      latestElementsRef,
+      latestAppStateRef,
+      debouncedSaveRef,
+      markSceneChanged,
+      uploadedRefs: uploadedFileRefsRef,
+      scanFileUploads,
+      setIsReady,
+    });
   useEditorGridStep({ excalidrawAPI, isReady, gridStep });
   const persistenceRefs = React.useMemo(
     () => ({
@@ -163,7 +193,8 @@ const ExcalidrawEditor: React.FC = () => {
       excalidrawAPI,
       isSyncing,
       isUnmounting,
-      lastLocalChangeAt: lastLocalChangeAtRef,
+      localSceneRevision: localSceneRevisionRef,
+      savedSceneRevision: savedSceneRevisionRef,
       lastPersistedElements: lastPersistedElementsRef,
       lastPersistedFiles: lastPersistedFilesRef,
       lastSyncedFiles: lastSyncedFilesRef,
@@ -173,8 +204,9 @@ const ExcalidrawEditor: React.FC = () => {
       saveQueue: saveQueueRef,
       suspiciousBlankLoad: suspiciousBlankLoadRef,
       uploadedRefs: uploadedFileRefsRef,
+      socket: socketRef,
     }),
-    [isSyncing],
+    [isSyncing, socketRef],
   );
   const {
     autosaveFailing,
@@ -184,20 +216,21 @@ const ExcalidrawEditor: React.FC = () => {
     enqueueSceneSave,
     saveDataRef,
     savePreviewRef,
+    historyRestorePendingRef,
+    runHistoryRestore,
   } = useEditorPersistence({
+    drawingId: id,
+    canEdit,
     refs: persistenceRefs,
     user,
     normalizeImageElementStatus,
     resolveSafeSnapshot,
+    onReadOnly: handleReadOnly,
   });
-  const markSceneChangedSinceLoad = useCallback(() => {
-    hasSceneChangesSinceLoadRef.current = true;
-  }, []);
-  const broadcastChanges = useEditorBroadcast({
+  const { broadcastChanges, flushBroadcastChanges } = useEditorBroadcast({
     drawingId: id,
     excalidrawAPI,
-    lastLocalChangeAtRef,
-    lastSyncedElementOrderSigRef,
+    lastSyncedElementOrderRef,
     lastSyncedFilesRef,
     latestAppStateRef,
     latestFilesRef,
@@ -206,11 +239,9 @@ const ExcalidrawEditor: React.FC = () => {
     uploadedRefs: uploadedFileRefsRef,
     debouncedSave,
     debouncedSavePreview,
-    computeElementOrderSig,
     hasElementChanged,
-    normalizeImageElementStatus,
     recordElementVersion,
-    setHasSceneChangesSinceLoad: markSceneChangedSinceLoad,
+    markSceneChanged,
   });
   const sceneLoaderRefs = React.useMemo(
     () => ({
@@ -221,12 +252,14 @@ const ExcalidrawEditor: React.FC = () => {
       latestFiles: latestFilesRef,
       isSyncing,
       lastSyncedFiles: lastSyncedFilesRef,
-      lastSyncedElementOrderSig: lastSyncedElementOrderSigRef,
+      lastSyncedElementOrder: lastSyncedElementOrderRef,
       lastPersistedFiles: lastPersistedFilesRef,
       currentDrawingVersion: currentDrawingVersionRef,
       lastPersistedElements: lastPersistedElementsRef,
       suspiciousBlankLoad: suspiciousBlankLoadRef,
       hasSceneChangesSinceLoad: hasSceneChangesSinceLoadRef,
+      localSceneRevision: localSceneRevisionRef,
+      savedSceneRevision: savedSceneRevisionRef,
       excalidrawAPI,
       latestAppState: latestAppStateRef,
       isBootstrappingScene,
@@ -234,9 +267,12 @@ const ExcalidrawEditor: React.FC = () => {
     }),
     [elementVersionMap, isSyncing],
   );
-  useEditorSceneLoader({
+  const handleLibraryChange = useEditorSceneLoader({
     id,
     user,
+    isReady,
+    canEdit,
+    debouncedSaveLibrary,
     location,
     navigate,
     refs: sceneLoaderRefs,
@@ -249,62 +285,79 @@ const ExcalidrawEditor: React.FC = () => {
     recordElementVersion,
     normalizeImageElementStatus,
   });
+  useLibraryImportFromUrl({ excalidrawAPIRef: excalidrawAPI, isReady, user });
   const canvasHandlerRefs = React.useMemo(
     () => ({
       debouncedSave: debouncedSaveRef,
       excalidrawAPI,
       hasHydratedInitialScene,
-      hasSceneChangesSinceLoad: hasSceneChangesSinceLoadRef,
       initialSceneElements: initialSceneElementsRef,
       isBootstrappingScene,
       isSyncing,
       isUnmounting,
-      lastLocalChangeAt: lastLocalChangeAtRef,
       latestAppState: latestAppStateRef,
       latestElements: latestElementsRef,
       latestFiles: latestFilesRef,
+      lastPersistedElements: lastPersistedElementsRef,
+      lastPersistedFiles: lastPersistedFilesRef,
       suspiciousBlankLoad: suspiciousBlankLoadRef,
     }),
     [isSyncing],
   );
   const { handleCanvasChange, handleCanvasDropCapture } =
     useEditorCanvasHandlers({
+      appendDroppedDrawings,
       canEdit,
       debouncedSavePreview,
       drawingId: id,
       emitFilesDeltaIfNeeded,
       isReady,
+      markSceneChanged,
       refs: canvasHandlerRefs,
       resolveSafeSnapshot,
       broadcastChanges,
     });
+  const handleSceneChange = useCallback<typeof handleCanvasChange>(
+    (elements, appState, files) => {
+      fitInitialScene(appState);
+      handleCanvasChange(elements, appState, files);
+    },
+    [fitInitialScene, handleCanvasChange],
+  );
   const commandRefs = React.useMemo(
     () => ({
       currentDrawingVersion: currentDrawingVersionRef,
+      historyRestorePending: historyRestorePendingRef,
       excalidrawAPI,
       hasSceneChangesSinceLoad: hasSceneChangesSinceLoadRef,
+      localSceneRevision: localSceneRevisionRef,
+      savedSceneRevision: savedSceneRevisionRef,
+      latestAppState: latestAppStateRef,
+      latestElements: latestElementsRef,
       latestFiles: latestFilesRef,
+      lastPersistedElements: lastPersistedElementsRef,
+      lastPersistedFiles: lastPersistedFilesRef,
       saveData: saveDataRef,
       savePreview: savePreviewRef,
       suspiciousBlankLoad: suspiciousBlankLoadRef,
       uploadedRefs: uploadedFileRefsRef,
     }),
-    [saveDataRef, savePreviewRef],
+    [historyRestorePendingRef, saveDataRef, savePreviewRef],
   );
   const {
     handleBackClick,
+    handleBackIntent,
     handleExportClick,
-    handleLibraryChange,
     handleRenameStart,
     handleRenameSubmit,
     handleToggleAutoHide,
   } = useEditorCommands({
     autoHideEnabled,
     canEdit,
-    debouncedSaveLibrary,
     drawingId: id,
     drawingName,
     enqueueSceneSave,
+    flushBroadcastChanges,
     isSavingOnLeave,
     newName,
     refs: commandRefs,
@@ -315,7 +368,6 @@ const ExcalidrawEditor: React.FC = () => {
     setIsRenaming,
     setIsSavingOnLeave,
     setNewName,
-    user,
   });
 
   return (
@@ -330,6 +382,10 @@ const ExcalidrawEditor: React.FC = () => {
         editorContainerRef={editorContainerRef}
         initialData={initialData}
         isHeaderVisible={isHeaderVisible}
+        isHistoryOpen={isHistoryOpen}
+        historyPreview={isHistoryOpen ? historyPreview : null}
+        historyButtonRef={historyButtonRef}
+        shareButtonRef={shareButtonRef}
         isRenaming={isRenaming}
         isSavingOnLeave={isSavingOnLeave}
         isSceneLoading={isSceneLoading}
@@ -338,16 +394,19 @@ const ExcalidrawEditor: React.FC = () => {
         me={me}
         newName={newName}
         peers={peers}
+        followedUserId={followedUserId}
+        onToggleFollow={toggleFollow}
         theme={theme}
         onBackClick={handleBackClick}
-        onCanvasChange={handleCanvasChange}
+        onBackIntent={handleBackIntent}
+        onCanvasChange={handleSceneChange}
         onCanvasDropCapture={handleCanvasDropCapture}
         onExportClick={handleExportClick}
         onLibraryChange={handleLibraryChange}
         onNavigateHome={() => navigate("/")}
         onNewNameChange={setNewName}
         onPointerUpdate={onPointerUpdate}
-        onRenameBlur={() => setIsRenaming(false)}
+        onRenameCancel={() => setIsRenaming(false)}
         onRenameStart={handleRenameStart}
         onRenameSubmit={handleRenameSubmit}
         onSetExcalidrawAPI={setExcalidrawAPI}
@@ -355,18 +414,26 @@ const ExcalidrawEditor: React.FC = () => {
         gridStep={gridStep}
         onSetGridStep={setGridStep}
         onShareOpen={() => setIsShareOpen(true)}
+        isShareOpen={isShareOpen}
+        onCloseShare={() => setIsShareOpen(false)}
         onHistoryOpen={() => setIsHistoryOpen(true)}
         onToggleAutoHide={handleToggleAutoHide}
+        onToggleTheme={toggleTheme}
       />
       <EditorDialogs
         drawingId={id}
-        drawingName={drawingName}
-        excalidrawAPIRef={excalidrawAPI}
+        historyButtonRef={historyButtonRef}
+        getCurrentVersion={() => currentDrawingVersionRef.current}
         isHistoryOpen={isHistoryOpen}
-        isShareOpen={isShareOpen}
-        previewBackupRef={previewBackup}
+        onPreviewHistory={setHistoryPreview}
+        onRestoreSnapshot={(snapshotId) =>
+          runHistoryRestore(
+            id!,
+            () => api.restoreDrawingSnapshot(id!, snapshotId),
+            flushBroadcastChanges,
+          )
+        }
         onCloseHistory={() => setIsHistoryOpen(false)}
-        onCloseShare={() => setIsShareOpen(false)}
       />
     </>
   );

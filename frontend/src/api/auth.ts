@@ -1,6 +1,11 @@
-import { cachePasswordPolicy, type PasswordPolicyResponse } from "../utils/passwordPolicy";
+import {
+  cachePasswordPolicy,
+  type PasswordPolicyResponse,
+} from "../utils/passwordPolicy";
 import { API_URL, api, axios } from "./client";
 import type { DrawingSortField, SortDirection } from "./drawings";
+import { getAuthSessionGeneration } from "../utils/authSession";
+import { isOidcAutoLoginSuppressed } from "../utils/oidcLogout";
 
 const USER_KEY = "excalidash-user";
 const AUTH_ENABLED_CACHE_KEY = "excalidash-auth-enabled";
@@ -13,8 +18,10 @@ const publicAuthEndpoints = [
 
 type RetriableRequestConfig = {
   _retry?: boolean;
+  _probeRetry?: boolean;
   _csrfRetry?: boolean;
   _authModeRetry?: boolean;
+  _authSessionGen?: number;
   url?: string;
   headers?: Record<string, string>;
 };
@@ -50,12 +57,17 @@ export interface AuthUser {
   mustResetPassword?: boolean;
 }
 
+export type ThemePreference = "light" | "dark" | "system";
+
 export interface UserPreferences {
-  theme?: "light" | "dark";
+  theme?: ThemePreference;
   dashboardSortField?: DrawingSortField;
   dashboardSortDirection?: SortDirection;
   language?: string;
   gridStep?: number;
+  editorAutoHide?: boolean;
+  compactSidebar?: boolean;
+  appendDroppedDrawings?: boolean;
 }
 
 export interface ApiKeyMetadata {
@@ -81,7 +93,7 @@ export const API_KEY_SCOPES = [
   "collections:write",
 ] as const;
 
-const fetchCsrfToken = async (): Promise<void> => {
+export const fetchCsrfToken = async (): Promise<void> => {
   const response = await axios.get<{ token: string; header: string }>(
     `${API_URL}/csrf-token`,
     { withCredentials: true },
@@ -90,7 +102,7 @@ const fetchCsrfToken = async (): Promise<void> => {
   csrfHeaderName = response.data.header || "x-csrf-token";
 };
 
-const clearCsrfToken = (): void => {
+export const clearCsrfToken = (): void => {
   csrfToken = null;
 };
 
@@ -103,9 +115,12 @@ export const getCsrfHeader = (): { name: string; token: string } | null => {
 };
 
 export const authStatus = async (): Promise<AuthStatusResponse> => {
-  const response = await axios.get<AuthStatusResponse>(`${API_URL}/auth/status`, {
-    withCredentials: true,
-  });
+  const response = await axios.get<AuthStatusResponse>(
+    `${API_URL}/auth/status`,
+    {
+      withCredentials: true,
+    },
+  );
   cachePasswordPolicy(response.data.passwordPolicy);
   return response.data;
 };
@@ -128,7 +143,9 @@ export const authMe = async (): Promise<{ user: AuthUser }> => {
 };
 
 export const getUserPreferences = async (): Promise<UserPreferences> => {
-  const response = await api.get<{ preferences: UserPreferences }>("/auth/preferences");
+  const response = await api.get<{ preferences: UserPreferences }>(
+    "/auth/preferences",
+  );
   return response.data.preferences ?? {};
 };
 
@@ -146,8 +163,13 @@ export const authRefresh = async (): Promise<void> => {
   await api.post<{ ok?: boolean }>("/auth/refresh", {});
 };
 
-export const authLogout = async (): Promise<void> => {
-  await api.post("/auth/logout");
+export const authLogout = async (): Promise<{ oidcLogout: boolean }> => {
+  const response = await api.post<{ oidcLogout?: boolean }>("/auth/logout");
+  return { oidcLogout: response.data.oidcLogout === true };
+};
+
+export const startOidcSignOut = (): void => {
+  window.location.assign(`${API_URL}/auth/oidc/logout`);
 };
 
 export const authLogin = async (
@@ -167,7 +189,12 @@ export const authRegister = async (
   name: string,
   setupCode?: string,
 ): Promise<{ user: AuthUser }> => {
-  const payload: { email: string; password: string; name: string; setupCode?: string } = {
+  const payload: {
+    email: string;
+    password: string;
+    name: string;
+    setupCode?: string;
+  } = {
     email,
     password,
     name,
@@ -175,12 +202,17 @@ export const authRegister = async (
   if (typeof setupCode === "string" && setupCode.trim().length > 0) {
     payload.setupCode = setupCode.trim();
   }
-  const response = await api.post<{ user: AuthUser }>("/auth/register", payload);
+  const response = await api.post<{ user: AuthUser }>(
+    "/auth/register",
+    payload,
+  );
   return response.data;
 };
 
 export const listApiKeys = async (): Promise<ApiKeyMetadata[]> => {
-  const response = await api.get<{ apiKeys: ApiKeyMetadata[] }>("/auth/api-keys");
+  const response = await api.get<{ apiKeys: ApiKeyMetadata[] }>(
+    "/auth/api-keys",
+  );
   return response.data.apiKeys;
 };
 
@@ -188,7 +220,10 @@ export const createApiKey = async (
   name: string,
   scopes?: string[],
 ): Promise<CreateApiKeyResponse> => {
-  const response = await api.post<CreateApiKeyResponse>("/auth/api-keys", { name, scopes });
+  const response = await api.post<CreateApiKeyResponse>("/auth/api-keys", {
+    name,
+    scopes,
+  });
   return response.data;
 };
 
@@ -211,22 +246,11 @@ export const authOnboardingChoice = async (
   return response.data;
 };
 
-export const authPasswordResetConfirm = async (
-  token: string,
-  password: string,
-): Promise<void> => {
-  await axios.post(
-    `${API_URL}/auth/password-reset-confirm`,
-    { token, password },
-    { withCredentials: true },
-  );
-};
-
 const clearStoredAuth = () => {
   localStorage.removeItem(USER_KEY);
 };
 
-const ensureCsrfToken = async (): Promise<void> => {
+export const ensureCsrfToken = async (): Promise<void> => {
   if (csrfToken) return;
   csrfTokenPromise ||= fetchCsrfToken().finally(() => {
     csrfTokenPromise = null;
@@ -250,7 +274,10 @@ const cacheAuthEnabled = (enabled: boolean) => {
 
 const getAuthEnabledStatus = async (): Promise<boolean | null> => {
   const now = Date.now();
-  if (authEnabledProbeCache && now - authEnabledProbeCache.fetchedAt < AUTH_STATUS_TTL_MS) {
+  if (
+    authEnabledProbeCache &&
+    now - authEnabledProbeCache.fetchedAt < AUTH_STATUS_TTL_MS
+  ) {
     return authEnabledProbeCache.value;
   }
 
@@ -275,7 +302,7 @@ const redirectToLogin = async () => {
 
   try {
     const status = await authStatus();
-    if (status?.oidcEnforced) {
+    if (status?.oidcEnforced && !isOidcAutoLoginSuppressed()) {
       startOidcSignIn();
       return;
     }
@@ -288,18 +315,50 @@ const redirectToLogin = async () => {
   if (window.location.pathname !== "/login") window.location.href = "/login";
 };
 
-const refreshAccessToken = async (): Promise<void> => {
+export const refreshAccessToken = async (): Promise<void> => {
   refreshPromise ||= authRefresh().finally(() => {
     refreshPromise = null;
   });
   return refreshPromise;
 };
 
+let sessionProbeCache: { value: boolean; fetchedAt: number } | null = null;
+const SESSION_PROBE_TTL_MS = 3000;
+
+// A failed refresh is ambiguous: it can mean the session is really gone, or
+// that a concurrent refresh (another tab, or the AuthContext mount path) won
+// a single-use rotation race and has already renewed the shared cookie jar.
+// Asking the server directly tells the two apart; the short cache keeps
+// simultaneous 401s from each issuing their own probe.
+const probeSessionAlive = async (): Promise<boolean> => {
+  const now = Date.now();
+  if (
+    sessionProbeCache &&
+    now - sessionProbeCache.fetchedAt < SESSION_PROBE_TTL_MS
+  ) {
+    return sessionProbeCache.value;
+  }
+  try {
+    await authMe();
+    sessionProbeCache = { value: true, fetchedAt: Date.now() };
+    return true;
+  } catch {
+    sessionProbeCache = { value: false, fetchedAt: Date.now() };
+    return false;
+  }
+};
+
 const isPublicAuthEndpoint = (url?: string): boolean =>
-  Boolean(url && publicAuthEndpoints.some((endpoint) => url.startsWith(endpoint)));
+  Boolean(
+    url && publicAuthEndpoints.some((endpoint) => url.startsWith(endpoint)),
+  );
 
 api.interceptors.request.use(
   async (config) => {
+    const retriable = config as RetriableRequestConfig;
+    if (retriable._authSessionGen === undefined) {
+      retriable._authSessionGen = getAuthSessionGeneration();
+    }
     const method = config.method?.toUpperCase();
     if (
       method &&
@@ -307,6 +366,9 @@ api.interceptors.request.use(
       !isPublicAuthEndpoint(config.url)
     ) {
       await ensureCsrfToken();
+      if (retriable._authSessionGen !== getAuthSessionGeneration()) {
+        return Promise.reject(new Error("Auth session changed"));
+      }
       if (csrfToken) config.headers[csrfHeaderName] = csrfToken;
     }
     return config;
@@ -317,7 +379,10 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
-    if (error.response?.status === 403 && error.response?.data?.code === "MUST_RESET_PASSWORD") {
+    if (
+      error.response?.status === 403 &&
+      error.response?.data?.code === "MUST_RESET_PASSWORD"
+    ) {
       const url = String(error.config?.url || "");
       const isAuthRoute = [
         "/auth/me",
@@ -338,7 +403,13 @@ api.interceptors.response.use(
       const isShareFlow = window.location.pathname.startsWith("/shared/");
       const authEnabled = !isAuthRoute ? await getAuthEnabledStatus() : true;
 
-      if (isShareFlow && !isAuthRoute) return Promise.reject(error);
+      if (isShareFlow && isAuthRoute) return Promise.reject(error);
+      if (
+        originalRequest._authSessionGen !== undefined &&
+        originalRequest._authSessionGen !== getAuthSessionGeneration()
+      ) {
+        return Promise.reject(error);
+      }
       if (!isAuthRoute && authEnabled === false) {
         if (!originalRequest._authModeRetry) {
           originalRequest._authModeRetry = true;
@@ -351,8 +422,30 @@ api.interceptors.response.use(
         try {
           originalRequest._retry = true;
           await refreshAccessToken();
+          if (
+            originalRequest._authSessionGen !== undefined &&
+            originalRequest._authSessionGen !== getAuthSessionGeneration()
+          ) {
+            return Promise.reject(error);
+          }
           return api(originalRequest as any);
         } catch {
+          if (
+            originalRequest._authSessionGen !== undefined &&
+            originalRequest._authSessionGen !== getAuthSessionGeneration()
+          ) {
+            return Promise.reject(error);
+          }
+          if (!originalRequest._probeRetry && (await probeSessionAlive())) {
+            if (
+              originalRequest._authSessionGen !== undefined &&
+              originalRequest._authSessionGen !== getAuthSessionGeneration()
+            ) {
+              return Promise.reject(error);
+            }
+            originalRequest._probeRetry = true;
+            return api(originalRequest as any);
+          }
           clearStoredAuth();
           if (!isShareFlow) await redirectToLogin();
           return Promise.reject(error);
@@ -360,17 +453,42 @@ api.interceptors.response.use(
       }
 
       if (!isAuthRoute) {
+        if (!originalRequest._probeRetry && (await probeSessionAlive())) {
+          if (
+            originalRequest._authSessionGen !== undefined &&
+            originalRequest._authSessionGen !== getAuthSessionGeneration()
+          ) {
+            return Promise.reject(error);
+          }
+          originalRequest._probeRetry = true;
+          return api(originalRequest as any);
+        }
         clearStoredAuth();
         if (!isShareFlow) await redirectToLogin();
       }
     }
 
-    if (error.response?.status === 403 && error.response?.data?.error?.includes("CSRF")) {
+    if (
+      error.response?.status === 403 &&
+      error.response?.data?.error?.includes("CSRF")
+    ) {
       clearCsrfToken();
       const originalRequest = (error.config || {}) as RetriableRequestConfig;
+      if (
+        originalRequest._authSessionGen !== undefined &&
+        originalRequest._authSessionGen !== getAuthSessionGeneration()
+      ) {
+        return Promise.reject(error);
+      }
       if (!originalRequest._csrfRetry) {
         originalRequest._csrfRetry = true;
         await fetchCsrfToken();
+        if (
+          originalRequest._authSessionGen !== undefined &&
+          originalRequest._authSessionGen !== getAuthSessionGeneration()
+        ) {
+          return Promise.reject(error);
+        }
         if (csrfToken) {
           originalRequest.headers = originalRequest.headers || {};
           originalRequest.headers[csrfHeaderName] = csrfToken;

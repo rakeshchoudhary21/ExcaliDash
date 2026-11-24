@@ -2,11 +2,24 @@ import type { EnvVarSpec } from "./types";
 
 export const serverEnv: readonly EnvVarSpec[] = [
   {
+    name: "APP_BUILD_LABEL",
+    group: "Server",
+    kind: "string",
+    doc: "CI-derived backend build identity. Official images set this automatically; VERSION remains the source for the base version.",
+  },
+  {
     name: "PORT",
     group: "Server",
     kind: "number",
     default: "8000",
     doc: "TCP port the backend HTTP server listens on.",
+  },
+  {
+    name: "BACKEND_HOST",
+    group: "Server",
+    kind: "string",
+    default: "0.0.0.0",
+    doc: "Backend listen address. Use 127.0.0.1 for private local previews; containers normally need 0.0.0.0.",
   },
   {
     name: "NODE_ENV",
@@ -44,6 +57,13 @@ export const serverEnv: readonly EnvVarSpec[] = [
     kind: "number",
     default: "2",
     doc: "Number of days to retain drawing snapshots before the hourly sweep prunes them.",
+  },
+  {
+    name: "SNAPSHOT_MIN_INTERVAL_SECONDS",
+    group: "Server",
+    kind: "number",
+    default: "0",
+    doc: "Positive values coalesce ordinary scene PUTs within this interval. Saves that remove more than 10% of live elements and history restores always snapshot. 0 snapshots every scene PUT.",
   },
   {
     name: "UPLOAD_MAX_MB",

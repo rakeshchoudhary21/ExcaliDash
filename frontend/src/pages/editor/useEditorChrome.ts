@@ -1,17 +1,19 @@
-import { useEffect, useState } from 'react';
-import throttle from 'lodash/throttle';
-import { APP_NAME } from '../../constants/brand';
+import { useEffect, useState } from "react";
+import throttle from "lodash/throttle";
+import { APP_NAME } from "../../constants/brand";
 
 type UseEditorChromeOptions = {
   drawingName: string;
   autoHideEnabled: boolean;
   isRenaming: boolean;
+  isShareOpen: boolean;
 };
 
 export const useEditorChrome = ({
   drawingName,
   autoHideEnabled,
   isRenaming,
+  isShareOpen,
 }: UseEditorChromeOptions) => {
   const [isHeaderVisible, setIsHeaderVisible] = useState(true);
 
@@ -23,7 +25,7 @@ export const useEditorChrome = ({
   }, [drawingName]);
 
   useEffect(() => {
-    if (!autoHideEnabled || isRenaming) {
+    if (!autoHideEnabled || isRenaming || isShareOpen) {
       setIsHeaderVisible(true);
       return;
     }
@@ -54,13 +56,14 @@ export const useEditorChrome = ({
       setIsHeaderVisible(false);
     }, 3000);
 
-    window.addEventListener('mousemove', handleMouseMove, { passive: true });
+    window.addEventListener("mousemove", handleMouseMove, { passive: true });
 
     return () => {
-      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener("mousemove", handleMouseMove);
+      handleMouseMove.cancel();
       if (hideTimeout !== null) clearTimeout(hideTimeout);
     };
-  }, [autoHideEnabled, isRenaming]);
+  }, [autoHideEnabled, isRenaming, isShareOpen]);
 
   return {
     isHeaderVisible,

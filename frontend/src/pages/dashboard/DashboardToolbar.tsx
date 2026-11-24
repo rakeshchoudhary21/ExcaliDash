@@ -1,21 +1,22 @@
 import React from "react";
 import {
   ArrowDown,
-  ArrowRight,
   ArrowUp,
   CheckSquare,
-  ChevronDown,
   Copy,
   Folder,
+  FolderInput,
   Inbox,
   Search,
   Square,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import clsx from "clsx";
 import type { DrawingSortField, SortDirection } from "../../api";
 import type { Collection } from "../../types";
+import { PlayfulSelect } from "../../components/PlayfulSelect";
 import { NewDrawingControl } from "./NewDrawingControl";
 
 type SortOption = {
@@ -29,8 +30,8 @@ type DashboardToolbarProps = {
   searchInputRef: React.RefObject<HTMLInputElement>;
   sortConfig: { field: DrawingSortField; direction: SortDirection };
   sortOptions: SortOption[];
-  currentSortOption: SortOption;
-  showSortMenu: boolean;
+  currentSortOption?: SortOption;
+  showSortMenu?: boolean;
   sortedDrawingsCount: number;
   allSelected: boolean;
   hasSelection: boolean;
@@ -42,7 +43,7 @@ type DashboardToolbarProps = {
   selectedCount: number;
   collections: Collection[];
   onSearchChange: (value: string) => void;
-  onShowSortMenuChange: (value: boolean) => void;
+  onShowSortMenuChange?: (value: boolean) => void;
   onSortFieldChange: (field: DrawingSortField) => void;
   onSortDirectionToggle: () => void;
   onSelectAll: () => void;
@@ -60,8 +61,6 @@ export const DashboardToolbar: React.FC<DashboardToolbarProps> = ({
   searchInputRef,
   sortConfig,
   sortOptions,
-  currentSortOption,
-  showSortMenu,
   sortedDrawingsCount,
   allSelected,
   hasSelection,
@@ -73,7 +72,6 @@ export const DashboardToolbar: React.FC<DashboardToolbarProps> = ({
   selectedCount,
   collections,
   onSearchChange,
-  onShowSortMenuChange,
   onSortFieldChange,
   onSortDirectionToggle,
   onSelectAll,
@@ -90,94 +88,66 @@ export const DashboardToolbar: React.FC<DashboardToolbarProps> = ({
     (!isSharedCollection || currentCollection?.sharedRole === "edit");
 
   return (
-    <div className="mb-8 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
-      <div className="flex flex-1 w-full lg:w-auto gap-3 items-center flex-wrap">
-        <div className="relative flex-1 group max-w-md transition-all duration-200 focus-within:-translate-y-0.5">
+    <div className="mb-6 flex flex-col items-stretch justify-between gap-3 lg:mb-8 2xl:flex-row 2xl:items-center">
+      <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap 2xl:flex-1">
+        <div className="group relative w-full transition-transform duration-200 focus-within:-translate-y-0.5 sm:max-w-sm sm:flex-1 xl:max-w-md">
           <input
             ref={searchInputRef}
             type="text"
             placeholder="Search drawings..."
+            aria-label="Search drawings"
             value={search}
             onChange={(event) => onSearchChange(event.target.value)}
-            className="w-full pl-10 pr-12 py-2.5 bg-white dark:bg-neutral-900 border-2 border-black dark:border-neutral-700 rounded-xl focus:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] dark:focus:shadow-[4px_4px_0px_0px_rgba(255,255,255,0.2)] outline-none transition-all shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] dark:shadow-[2px_2px_0px_0px_rgba(255,255,255,0.2)] placeholder:text-slate-400 dark:placeholder:text-neutral-500 text-sm text-slate-900 dark:text-white"
+            className="h-[42px] w-full rounded-xl border-2 border-slate-800 bg-white pl-10 pr-12 text-sm text-slate-900 shadow-[1.5px_1.5px_0px_0px_rgba(30,41,59,0.9)] outline-none transition-shadow placeholder:text-slate-400 focus:shadow-[3px_3px_0px_0px_rgba(79,70,229,0.9)] focus-visible:outline-none dark:border-neutral-600 dark:bg-neutral-900 dark:text-white dark:shadow-[1.5px_1.5px_0px_0px_rgba(255,255,255,0.18)] dark:placeholder:text-neutral-500 dark:focus:shadow-[3px_3px_0px_0px_rgba(129,140,248,0.6)]"
           />
           <Search
-            className="absolute left-3 top-1/2 transform -translate-y-1/2 text-slate-400 dark:text-neutral-500 group-focus-within:text-indigo-500 dark:group-focus-within:text-neutral-300 transition-colors pointer-events-none"
-            size={18}
+            className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 transition-colors group-focus-within:text-indigo-500 dark:text-neutral-500 dark:group-focus-within:text-indigo-300"
+            size={17}
           />
-          <div className="absolute right-3 top-1/2 transform -translate-y-1/2 -mt-px pointer-events-none">
-            <kbd className="hidden sm:inline-flex items-center h-5 px-1.5 text-[10px] font-bold text-slate-400 dark:text-neutral-600 bg-slate-100 dark:bg-neutral-800 border border-slate-300 dark:border-neutral-700 rounded shadow-[0px_2px_0px_0px_rgba(0,0,0,0.05)]">
-              <span className="text-xs mr-0.5">⌘</span>K
-            </kbd>
-          </div>
-        </div>
-        <div className="flex items-center gap-2 p-1 flex-wrap">
-          <div className="relative">
+          {search ? (
             <button
-              onClick={(event) => {
-                event.stopPropagation();
-                onShowSortMenuChange(!showSortMenu);
+              type="button"
+              onClick={() => {
+                onSearchChange("");
+                searchInputRef.current?.focus();
               }}
-              className={clsx(
-                "flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-bold transition-all border-2 border-black dark:border-neutral-700 whitespace-nowrap h-[42px] w-full sm:w-[180px]",
-                "bg-white dark:bg-neutral-900 text-slate-700 dark:text-neutral-300 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] dark:shadow-[2px_2px_0px_0px_rgba(255,255,255,0.2)] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] dark:hover:shadow-[4px_4px_0px_0px_rgba(255,255,255,0.2)] hover:-translate-y-0.5 hover:bg-indigo-50 dark:hover:bg-indigo-900/30",
-              )}
+              aria-label="Clear search"
+              className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 dark:text-neutral-500 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
             >
-              <span className="text-indigo-600 dark:text-indigo-400 flex-shrink-0">
-                {currentSortOption.icon}
-              </span>
-              <span className="whitespace-nowrap flex-1 text-left">
-                {currentSortOption.label}
-              </span>
-              <ChevronDown
-                size={16}
-                className="text-slate-400 dark:text-neutral-500 flex-shrink-0"
-              />
+              <X size={15} strokeWidth={2.5} />
             </button>
-            {showSortMenu && (
-              <>
-                <div
-                  className="fixed inset-0 z-40"
-                  onClick={() => onShowSortMenuChange(false)}
-                />
-                <div className="absolute top-full left-0 mt-2 z-50 bg-white dark:bg-neutral-800 rounded-lg border-2 border-black dark:border-neutral-700 shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] dark:shadow-[4px_4px_0px_0px_rgba(255,255,255,0.2)] py-1 min-w-[180px]">
-                  {sortOptions.map((option) => (
-                    <button
-                      key={option.field}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onSortFieldChange(option.field);
-                      }}
-                      className={clsx(
-                        "w-full px-3 py-2 text-sm text-left flex items-center gap-2 transition-colors",
-                        sortConfig.field === option.field
-                          ? "bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 font-bold"
-                          : "text-slate-600 dark:text-neutral-300 hover:bg-slate-50 dark:hover:bg-neutral-700 hover:text-indigo-600 dark:hover:text-indigo-400",
-                      )}
-                    >
-                      <span className="text-indigo-600 dark:text-indigo-400">
-                        {option.icon}
-                      </span>
-                      <span>{option.label}</span>
-                      {sortConfig.field === option.field && (
-                        <span className="ml-auto text-xs">✓</span>
-                      )}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
+          ) : (
+            <kbd className="pointer-events-none absolute right-3 top-1/2 hidden h-5 -translate-y-1/2 items-center gap-0.5 rounded-md border border-slate-200 bg-slate-50 px-1.5 font-sans text-[10px] font-semibold text-slate-400 sm:inline-flex dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-500">
+              <span className="text-[11px]">⌘</span>K
+            </kbd>
+          )}
+        </div>
+        <div className="flex min-w-0 flex-1 items-center gap-2 sm:flex-none">
+          <PlayfulSelect
+            ariaLabel="Sort drawings"
+            value={sortConfig.field}
+            onChange={(value) => onSortFieldChange(value as DrawingSortField)}
+            options={sortOptions.map((option) => ({
+              value: option.field,
+              label: option.label,
+              icon: option.icon,
+            }))}
+            className="min-w-0 flex-1 sm:flex-none"
+            buttonClassName="h-[42px] w-full sm:w-[184px] px-3"
+            menuClassName="min-w-[184px]"
+          />
           <button
             onClick={onSortDirectionToggle}
-            className={clsx(
-              "flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-bold transition-all border-2 border-black dark:border-neutral-700 h-[42px] min-w-[42px]",
-              "bg-white dark:bg-neutral-900 text-indigo-600 dark:text-indigo-400 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] dark:shadow-[2px_2px_0px_0px_rgba(255,255,255,0.2)] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] dark:hover:shadow-[4px_4px_0px_0px_rgba(255,255,255,0.2)] hover:-translate-y-0.5 hover:bg-indigo-50 dark:hover:bg-indigo-900/30",
-            )}
+            className="ui-icon-button h-[42px] w-[42px] text-indigo-600 dark:text-indigo-400"
             title={
               sortConfig.direction === "asc"
                 ? "Sort Ascending"
                 : "Sort Descending"
+            }
+            aria-label={
+              sortConfig.direction === "asc"
+                ? "Sort ascending"
+                : "Sort descending"
             }
           >
             {sortConfig.direction === "asc" ? (
@@ -188,146 +158,148 @@ export const DashboardToolbar: React.FC<DashboardToolbarProps> = ({
           </button>
         </div>
       </div>
-      <div className="flex items-center gap-3 w-full lg:w-auto justify-start lg:justify-end flex-wrap">
-        <div className="flex items-center gap-2 mr-2">
-          <button
-            onClick={onSelectAll}
-            disabled={sortedDrawingsCount === 0}
-            className={clsx(
-              "h-[42px] w-[42px] flex items-center justify-center rounded-xl border-2 transition-all",
-              sortedDrawingsCount > 0
-                ? "bg-white dark:bg-neutral-800 border-black dark:border-neutral-700 text-indigo-600 dark:text-indigo-400 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] dark:shadow-[2px_2px_0px_0px_rgba(255,255,255,0.2)] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] dark:hover:shadow-[4px_4px_0px_0px_rgba(255,255,255,0.2)] hover:-translate-y-1 hover:bg-indigo-50 dark:hover:bg-indigo-900/30"
-                : "bg-slate-100 dark:bg-neutral-900 border-slate-300 dark:border-neutral-800 text-slate-300 dark:text-neutral-700 cursor-not-allowed",
-            )}
-            title={allSelected ? "Deselect All" : "Select All"}
-          >
-            {allSelected ? <CheckSquare size={20} /> : <Square size={20} />}
-          </button>
-          <button
-            onClick={onBulkDeleteClick}
-            disabled={!hasSelection || !canModifySelection}
-            className={clsx(
-              "h-[42px] w-[42px] flex items-center justify-center rounded-xl border-2 transition-all",
-              hasSelection && canModifySelection
-                ? "bg-white dark:bg-neutral-800 border-black dark:border-neutral-700 text-rose-600 dark:text-rose-400 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] dark:shadow-[2px_2px_0px_0px_rgba(255,255,255,0.2)] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] dark:hover:shadow-[4px_4px_0px_0px_rgba(255,255,255,0.2)] hover:-translate-y-1 hover:bg-rose-50 dark:hover:bg-rose-900/30"
-                : "bg-slate-100 dark:bg-neutral-900 border-slate-300 dark:border-neutral-800 text-slate-300 dark:text-neutral-700 cursor-not-allowed",
-            )}
-            title={isTrashView ? "Delete Permanently" : "Move to Trash"}
-          >
-            <Trash2 size={20} />
-          </button>
-          <button
-            onClick={onBulkDuplicate}
-            disabled={!hasSelection || isTrashView || !canModifySelection}
-            className={clsx(
-              "h-[42px] w-[42px] flex items-center justify-center rounded-xl border-2 transition-all",
-              hasSelection && !isTrashView && canModifySelection
-                ? "bg-white dark:bg-neutral-800 border-black dark:border-neutral-700 text-indigo-600 dark:text-indigo-400 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] dark:shadow-[2px_2px_0px_0px_rgba(255,255,255,0.2)] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] dark:hover:shadow-[4px_4px_0px_0px_rgba(255,255,255,0.2)] hover:-translate-y-1 hover:bg-indigo-50 dark:hover:bg-indigo-900/30"
-                : "bg-slate-100 dark:bg-neutral-900 border-slate-300 dark:border-neutral-800 text-slate-300 dark:text-neutral-700 cursor-not-allowed",
-            )}
-            title="Duplicate Selected"
-          >
-            <Copy size={20} />
-          </button>
-          <div className="relative">
+      <div className="flex w-full flex-wrap items-center gap-2 sm:flex-nowrap 2xl:w-auto 2xl:justify-end">
+        <div className="flex items-center gap-2 sm:mr-1">
+          <div className="ui-button-group" role="group" aria-label="Selection">
             <button
-              onClick={() =>
-                hasSelection && onShowBulkMoveMenuChange(!showBulkMoveMenu)
-              }
-              disabled={!hasSelection || !canModifySelection}
+              onClick={onSelectAll}
+              disabled={sortedDrawingsCount === 0}
               className={clsx(
-                "h-[42px] w-[42px] flex items-center justify-center rounded-xl border-2 transition-all",
-                hasSelection && canModifySelection
-                  ? "bg-white dark:bg-neutral-800 border-black dark:border-neutral-700 text-emerald-600 dark:text-emerald-400 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] dark:shadow-[2px_2px_0px_0px_rgba(255,255,255,0.2)] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] dark:hover:shadow-[4px_4px_0px_0px_rgba(255,255,255,0.2)] hover:-translate-y-1 hover:bg-emerald-50 dark:hover:bg-emerald-900/30"
-                  : "bg-slate-100 dark:bg-neutral-900 border-slate-300 dark:border-neutral-800 text-slate-300 dark:text-neutral-700 cursor-not-allowed",
+                "ui-button-group-item",
+                (allSelected || hasSelection) &&
+                  "text-indigo-600 dark:text-indigo-400",
               )}
-              title="Move Selected"
+              title={allSelected ? "Deselect All" : "Select All"}
+              aria-label={allSelected ? "Deselect all" : "Select all"}
             >
-              <div className="relative">
-                <Folder size={20} />
-                <ArrowRight
-                  size={12}
-                  className="absolute -bottom-1 -right-1 bg-white dark:bg-slate-800 rounded-full border border-current"
-                  strokeWidth={3}
-                />
-              </div>
+              {allSelected ? <CheckSquare size={18} /> : <Square size={18} />}
             </button>
-            {showBulkMoveMenu && hasSelection && (
-              <>
-                <div
-                  className="fixed inset-0 z-10"
-                  onClick={() => onShowBulkMoveMenuChange(false)}
-                />
-                <div className="absolute right-0 top-full mt-2 w-56 bg-white dark:bg-neutral-800 rounded-xl border-2 border-black dark:border-neutral-700 shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] dark:shadow-[4px_4px_0px_0px_rgba(255,255,255,0.2)] z-50 py-1 max-h-64 overflow-y-auto custom-scrollbar animate-in fade-in zoom-in-95 duration-100">
-                  <div className="px-3 py-2 text-[10px] font-bold uppercase text-slate-400 dark:text-neutral-500 tracking-wider border-b border-slate-100 dark:border-neutral-700 mb-1">
-                    Move {selectedCount} items to...
+            <button
+              onClick={onBulkDeleteClick}
+              disabled={!hasSelection || !canModifySelection}
+              className="ui-button-group-item hover:bg-rose-50 hover:text-rose-600 enabled:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400 dark:enabled:text-rose-400"
+              title={isTrashView ? "Delete Permanently" : "Move to Trash"}
+              aria-label={
+                isTrashView ? "Delete selected permanently" : "Move to trash"
+              }
+            >
+              <Trash2 size={18} />
+            </button>
+            <button
+              onClick={onBulkDuplicate}
+              disabled={!hasSelection || isTrashView || !canModifySelection}
+              className="ui-button-group-item"
+              title="Duplicate Selected"
+              aria-label="Duplicate selected"
+            >
+              <Copy size={18} />
+            </button>
+            <div className="relative">
+              <button
+                onClick={() =>
+                  hasSelection && onShowBulkMoveMenuChange(!showBulkMoveMenu)
+                }
+                disabled={!hasSelection || !canModifySelection}
+                className={clsx(
+                  "ui-button-group-item",
+                  showBulkMoveMenu &&
+                    "bg-indigo-50 text-indigo-600 dark:bg-neutral-700 dark:text-indigo-300",
+                )}
+                title="Move Selected"
+                aria-label="Move selected"
+                aria-expanded={showBulkMoveMenu}
+              >
+                <FolderInput size={18} />
+              </button>
+              {showBulkMoveMenu && hasSelection && (
+                <>
+                  <div
+                    className="fixed inset-0 z-10"
+                    onClick={() => onShowBulkMoveMenuChange(false)}
+                  />
+                  <div className="ui-menu absolute left-0 top-full z-50 mt-2 max-h-64 w-56 overflow-y-auto custom-scrollbar animate-in fade-in zoom-in-95 duration-100 sm:left-auto sm:right-0">
+                    <div className="px-2.5 py-1.5 text-xs font-semibold text-slate-400 dark:text-neutral-500">
+                      Move {selectedCount}{" "}
+                      {selectedCount === 1 ? "drawing" : "drawings"} to…
+                    </div>
+                    <button
+                      onClick={() => onBulkMove(null)}
+                      className="ui-menu-item"
+                    >
+                      <Inbox size={14} /> Unorganized
+                    </button>
+                    {collections
+                      .filter((collection) => collection.id !== "trash")
+                      .map((collection) => (
+                        <button
+                          key={collection.id}
+                          onClick={() => onBulkMove(collection.id)}
+                          className="ui-menu-item"
+                        >
+                          <Folder size={14} />
+                          <span className="truncate">{collection.name}</span>
+                        </button>
+                      ))}
                   </div>
-                  <button
-                    onClick={() => onBulkMove(null)}
-                    className="w-full px-3 py-2 text-sm text-left flex items-center gap-2 text-slate-600 dark:text-slate-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
-                  >
-                    <Inbox size={14} /> Unorganized
-                  </button>
-                  {collections
-                    .filter((collection) => collection.id !== "trash")
-                    .map((collection) => (
-                      <button
-                        key={collection.id}
-                        onClick={() => onBulkMove(collection.id)}
-                        className="w-full px-3 py-2 text-sm text-left flex items-center gap-2 text-slate-600 dark:text-slate-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors truncate"
-                      >
-                        <Folder size={14} />
-                        <span className="truncate">{collection.name}</span>
-                      </button>
-                    ))}
-                </div>
-              </>
-            )}
+                </>
+              )}
+            </div>
           </div>
-        </div>
-        <input
-          type="file"
-          multiple
-          accept=".json,.excalidraw"
-          className="hidden"
-          id="dashboard-import"
-          onChange={(event) => {
-            onImportDrawings(event.target.files);
-            event.target.value = "";
-          }}
-        />
-        <button
-          onClick={() => {
-            if (
-              isSharedCollection &&
-              currentCollection?.sharedRole !== "edit"
-            ) {
-              onViewerActionError("Viewers can't import drawings");
-              return;
-            }
-            document.getElementById("dashboard-import")?.click();
-          }}
-          disabled={isTrashView || isSharedView}
-          className={clsx(
-            "h-[42px] w-full sm:w-auto flex items-center justify-center gap-2 px-6 rounded-xl border-2 border-black dark:border-neutral-700 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] dark:shadow-[2px_2px_0px_0px_rgba(255,255,255,0.2)] transition-all font-bold text-sm whitespace-nowrap",
-            isTrashView || isSharedView
-              ? "bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-600 border-slate-300 dark:border-slate-700 shadow-none cursor-not-allowed"
-              : "bg-emerald-600 dark:bg-neutral-800 text-white hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] dark:hover:shadow-[4px_4px_0px_0px_rgba(255,255,255,0.2)] hover:-translate-y-1 active:translate-y-0 active:shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] dark:active:shadow-[2px_2px_0px_0px_rgba(255,255,255,0.2)]",
+          {hasSelection && (
+            <span className="whitespace-nowrap rounded-lg bg-indigo-50 px-2 py-1 text-xs font-bold tabular-nums text-indigo-700 animate-in fade-in zoom-in-95 duration-150 dark:bg-indigo-500/15 dark:text-indigo-300">
+              {selectedCount} selected
+            </span>
           )}
-        >
-          <Upload size={18} strokeWidth={2.5} /> Import
-        </button>
-        <NewDrawingControl
-          disabled={isTrashView || isSharedView}
-          onCreate={onCreateDrawing}
-          canCreate={() => {
-            if (isSharedCollection && currentCollection?.sharedRole !== "edit") {
-              onViewerActionError("Viewers can't create new drawings");
-              return false;
-            }
-            return true;
-          }}
-        />
+        </div>
+        <div className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
+          <input
+            type="file"
+            accept=".excalidash,.excalidraw,.json"
+            multiple
+            className="hidden"
+            id="dashboard-import"
+            onChange={(event) => {
+              onImportDrawings(event.target.files);
+              event.target.value = "";
+            }}
+          />
+          <button
+            onClick={() => {
+              if (
+                isSharedCollection &&
+                currentCollection?.sharedRole !== "edit"
+              ) {
+                onViewerActionError("Viewers can't import drawings");
+                return;
+              }
+              document.getElementById("dashboard-import")?.click();
+            }}
+            disabled={isTrashView || isSharedView}
+            className={clsx(
+              "ui-button-secondary h-[42px] flex-1 whitespace-nowrap px-4 sm:flex-none",
+              !(isTrashView || isSharedView) &&
+                "text-indigo-700 dark:text-indigo-300",
+            )}
+          >
+            <Upload size={17} strokeWidth={2.5} />
+            <span className="sm:hidden">Import</span>
+            <span className="hidden sm:inline">Import drawings</span>
+          </button>
+          <NewDrawingControl
+            disabled={isTrashView || isSharedView}
+            onCreate={onCreateDrawing}
+            canCreate={() => {
+              if (
+                isSharedCollection &&
+                currentCollection?.sharedRole !== "edit"
+              ) {
+                onViewerActionError("Viewers can't create new drawings");
+                return false;
+              }
+              return true;
+            }}
+          />
+        </div>
       </div>
     </div>
   );

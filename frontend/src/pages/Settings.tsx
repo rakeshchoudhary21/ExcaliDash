@@ -5,15 +5,43 @@ import * as api from "../api";
 import type { Collection } from "../types";
 import { useTheme } from "../context/ThemeContext";
 import { useAuth } from "../context/AuthContext";
+import { usePreference } from "../context/PreferencesContext";
 import { SettingsMainGrid } from "./settings/SettingsMainGrid";
 import { AdvancedSettings } from "./settings/AdvancedSettings";
 import { SettingsConfirmModals } from "./settings/SettingsConfirmModals";
+import { ApiKeysCard } from "./profile/ApiKeysCard";
+import { Toaster } from "sonner";
 import { displayFontFamily } from "../utils/displayFont";
+import {
+  EXCALIDASH_REQUIRED_MESSAGE,
+  isExcalidashFile,
+} from "../utils/importUtils";
+import { resetImageCompressionMemo } from "../utils/imageCompression";
+import {
+  IMAGE_COMPRESSION_ENABLED_KEY,
+  readImageCompressionEnabled,
+  readImageCompressionThresholdMb,
+  writeImageCompressionThresholdMb,
+} from "../utils/imageCompressionSettings";
 export const Settings: React.FC = () => {
   const [collections, setCollections] = useState<Collection[]>([]);
   const navigate = useNavigate();
-  const { theme, toggleTheme } = useTheme();
+  const { theme, themePreference, setThemePreference } = useTheme();
   const { authEnabled, user, authMode } = useAuth();
+  const [editorAutoHide, setEditorAutoHide] = usePreference(
+    "editorAutoHide",
+    false,
+  );
+  const [compactSidebar, setCompactSidebar] = usePreference(
+    "compactSidebar",
+    true,
+  );
+  const [appendDroppedDrawings, setAppendDroppedDrawings] = usePreference(
+    "appendDroppedDrawings",
+    false,
+  );
+  const mustResetPassword = Boolean(user?.mustResetPassword);
+  const [settingsSuccess, setSettingsSuccess] = useState("");
   const [legacyDbImportConfirmation, setLegacyDbImportConfirmation] = useState<{
     isOpen: boolean;
     file: File | null;
@@ -24,10 +52,10 @@ export const Settings: React.FC = () => {
       currentLatestMigration: string | null;
     };
   }>({ isOpen: false, file: null, info: null });
-  const [importError, setImportError] = useState<{
-    isOpen: boolean;
-    message: string;
-  }>({ isOpen: false, message: "" });
+  const [importError, setImportError] = useState({
+    isOpen: false,
+    message: "",
+  });
   const [importSuccess, setImportSuccess] = useState<{
     isOpen: boolean;
     message: React.ReactNode;
@@ -41,9 +69,6 @@ export const Settings: React.FC = () => {
   }>({ isOpen: false, nextEnabled: null });
   const [authDisableFinalConfirmOpen, setAuthDisableFinalConfirmOpen] =
     useState(false);
-  const [backupExportExt, setBackupExportExt] = useState<
-    "excalidash" | "excalidash.zip"
-  >("excalidash");
   const [backupImportConfirmation, setBackupImportConfirmation] = useState<{
     isOpen: boolean;
     file: File | null;
@@ -53,8 +78,15 @@ export const Settings: React.FC = () => {
       excalidashBackendVersion: string | null;
       collections: number;
       drawings: number;
+      missingImages: number;
     };
   }>({ isOpen: false, file: null, info: null });
+  const [backupExportDialog, setBackupExportDialog] = useState({
+    isOpen: false,
+    message: "",
+    canRecover: false,
+    recovered: false,
+  });
   const [backupImportLoading, setBackupImportLoading] = useState(false);
   const [backupImportSuccess, setBackupImportSuccess] = useState(false);
   const [backupImportError, setBackupImportError] = useState<{
@@ -87,22 +119,28 @@ export const Settings: React.FC = () => {
     };
     fetchCollections();
   }, []);
-  const COMPRESSION_ENABLED_KEY = "excalidash-image-compression";
-  const [imageCompression, setImageCompression] = useState<boolean>(() => {
-    const raw =
-      typeof window === "undefined"
-        ? null
-        : window.localStorage?.getItem?.(COMPRESSION_ENABLED_KEY);
-    return raw !== "false";
-  });
+  const [imageCompression, setImageCompression] = useState(
+    readImageCompressionEnabled,
+  );
+  const [imageCompressionThresholdMb, setImageCompressionThresholdMb] =
+    useState(readImageCompressionThresholdMb);
   const toggleImageCompression = () => {
     const next = !imageCompression;
     try {
-      window.localStorage?.setItem?.(COMPRESSION_ENABLED_KEY, String(next));
+      window.localStorage?.setItem?.(
+        IMAGE_COMPRESSION_ENABLED_KEY,
+        String(next),
+      );
     } catch {
       // Ignore unavailable storage in private/embedded contexts.
     }
+    resetImageCompressionMemo();
     setImageCompression(next);
+  };
+  const updateImageCompressionThreshold = (value: number) => {
+    const next = writeImageCompressionThresholdMb(value);
+    resetImageCompressionMemo();
+    setImageCompressionThresholdMb(next);
   };
   const checkForUpdates = async (channel: api.UpdateChannel) => {
     setUpdateLoading(true);
@@ -131,7 +169,7 @@ export const Settings: React.FC = () => {
   };
   useEffect(() => {
     void checkForUpdates(updateChannel);
-  }, []);
+  }, [updateChannel]);
   const setAuthEnabled = async (enabled: boolean) => {
     setAuthToggleLoading(true);
     setAuthToggleError(null);
@@ -163,34 +201,69 @@ export const Settings: React.FC = () => {
     if (authToggleLoading) return;
     setAuthToggleConfirm({ isOpen: true, nextEnabled: !authEnabled });
   };
-  const exportBackup = async () => {
+  const exportBackup = async (recovery = false) => {
     try {
-      const extQuery = backupExportExt === "excalidash.zip" ? "?ext=zip" : "";
-      const response = await api.api.get(`/export/excalidash${extQuery}`, {
+      const response = await api.api.get("/export/excalidash", {
         responseType: "blob",
+        params: recovery ? { recovery: "1" } : undefined,
       });
       const blob = new Blob([response.data], { type: "application/zip" });
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
       const date = new Date().toISOString().split("T")[0];
-      link.download =
-        backupExportExt === "excalidash.zip"
-          ? `excalidash-backup-${date}.excalidash.zip`
-          : `excalidash-backup-${date}.excalidash`;
+      const missingImages = Number(
+        response.headers["x-excalidash-missing-images"] || 0,
+      );
+      link.download = `excalidash-${missingImages ? "recovery" : "backup"}-${date}.excalidash`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
       window.URL.revokeObjectURL(url);
+      if (missingImages > 0) {
+        setBackupExportDialog({
+          isOpen: true,
+          canRecover: false,
+          recovered: true,
+          message: `Recovery copy downloaded with ${missingImages} missing image(s). Available drawings, history and stored images were preserved. Missing image bytes cannot be recovered from this file. This is an incomplete backup.`,
+        });
+      }
     } catch (err: unknown) {
       console.error("Backup export failed:", err);
-      setBackupImportError({
+      let message = "Failed to export backup. Please try again.";
+      let canRecover = false;
+      if (api.isAxiosError(err)) {
+        let data = err.response?.data;
+        if (data instanceof Blob) {
+          try {
+            data = JSON.parse(await data.text());
+          } catch {
+            data = null;
+          }
+        }
+        if (data && typeof data === "object") {
+          if (typeof data.message === "string") message = data.message;
+          canRecover =
+            err.response?.status === 409 &&
+            data.code === "BACKUP_MISSING_IMAGES";
+        }
+      }
+      setBackupExportDialog({
         isOpen: true,
-        message: "Failed to export backup. Please try again.",
+        message,
+        canRecover,
+        recovered: false,
       });
     }
   };
   const verifyBackupFile = async (file: File) => {
+    if (!isExcalidashFile(file)) {
+      setBackupImportError({
+        isOpen: true,
+        message: EXCALIDASH_REQUIRED_MESSAGE,
+      });
+      return;
+    }
     setBackupImportLoading(true);
     try {
       const formData = new FormData();
@@ -202,6 +275,7 @@ export const Settings: React.FC = () => {
         excalidashBackendVersion: string | null;
         collections: number;
         drawings: number;
+        missingImages?: number;
       }>("/import/excalidash/verify", formData, {
         headers: { "Content-Type": "multipart/form-data" },
       });
@@ -215,6 +289,7 @@ export const Settings: React.FC = () => {
             response.data.excalidashBackendVersion ?? null,
           collections: response.data.collections,
           drawings: response.data.drawings,
+          missingImages: response.data.missingImages ?? 0,
         },
       });
     } catch (err: unknown) {
@@ -295,80 +370,126 @@ export const Settings: React.FC = () => {
       onDeleteCollection={handleDeleteCollection}
     >
       {" "}
-      <h1
-        className="text-3xl sm:text-4xl lg:text-5xl mb-6 lg:mb-8 text-slate-900 dark:text-white pl-1"
-        style={{ fontFamily: displayFontFamily }}
-      >
-        {" "}
-        Settings{" "}
-      </h1>{" "}
-      {authToggleError && (
-        <div className="mb-6 p-4 bg-red-50 dark:bg-red-900/20 border-2 border-red-200 dark:border-red-800 rounded-xl">
+      <div className="mx-auto w-full max-w-3xl">
+        <Toaster position="top-right" />
+        <h1
+          className="text-3xl sm:text-4xl lg:text-5xl mb-6 lg:mb-8 text-slate-900 dark:text-white pl-1"
+          style={{ fontFamily: displayFontFamily }}
+        >
           {" "}
-          <p className="text-red-800 dark:text-red-200 font-medium">
-            {authToggleError}
-          </p>{" "}
-        </div>
-      )}{" "}
-      <SettingsMainGrid
-        backupExportExt={backupExportExt}
-        setBackupExportExt={setBackupExportExt}
-        exportBackup={exportBackup}
-        theme={theme}
-        toggleTheme={toggleTheme}
-        imageCompression={imageCompression}
-        toggleImageCompression={toggleImageCompression}
-        updateChannel={updateChannel}
-        updateInfo={updateInfo}
-        updateLoading={updateLoading}
-        updateError={updateError}
-        onUpdateChannelChange={(next) => {
-          try {
-            window.localStorage?.setItem?.(UPDATE_CHANNEL_KEY, next);
-          } catch {
-            // Ignore unavailable storage in private/embedded contexts.
+          Settings{" "}
+        </h1>{" "}
+        {authToggleError && (
+          <div className="mb-6 p-4 bg-red-50 dark:bg-red-900/20 border-2 border-red-200 dark:border-red-800 rounded-xl">
+            {" "}
+            <p className="text-red-800 dark:text-red-200 font-medium">
+              {authToggleError}
+            </p>{" "}
+          </div>
+        )}{" "}
+        {settingsSuccess && (
+          <div className="mb-6 rounded-xl border-2 border-green-200 bg-green-50 p-4 dark:border-green-800 dark:bg-green-950">
+            <p className="font-medium text-green-800 dark:text-green-200">
+              {settingsSuccess}
+            </p>
+          </div>
+        )}{" "}
+        {/* API keys are per-user, so they only exist with auth on. */}
+        {authEnabled !== false && (
+          <div className="mb-10">
+            <ApiKeysCard
+              disabled={mustResetPassword}
+              onSuccess={setSettingsSuccess}
+            />
+          </div>
+        )}
+        <div>
+          <SettingsMainGrid
+            exportBackup={() => void exportBackup()}
+            theme={theme}
+            themePreference={themePreference}
+            onThemePreferenceChange={setThemePreference}
+            imageCompression={imageCompression}
+            toggleImageCompression={toggleImageCompression}
+            imageCompressionThresholdMb={imageCompressionThresholdMb}
+            onImageCompressionThresholdChange={updateImageCompressionThreshold}
+            editorAutoHide={editorAutoHide}
+            onEditorAutoHideChange={setEditorAutoHide}
+            compactSidebar={compactSidebar}
+            onCompactSidebarChange={setCompactSidebar}
+            appendDroppedDrawings={appendDroppedDrawings}
+            onAppendDroppedDrawingsChange={setAppendDroppedDrawings}
+            updateChannel={updateChannel}
+            updateInfo={updateInfo}
+            updateLoading={updateLoading}
+            updateError={updateError}
+            onUpdateChannelChange={(next) => {
+              try {
+                window.localStorage?.setItem?.(UPDATE_CHANNEL_KEY, next);
+              } catch {
+                // Ignore unavailable storage in private/embedded contexts.
+              }
+              setUpdateChannel(next);
+              void checkForUpdates(next);
+            }}
+            onCheckForUpdates={() => void checkForUpdates(updateChannel)}
+          />
+        </div>{" "}
+        <AdvancedSettings
+          authEnabled={authEnabled}
+          authMode={authMode}
+          authToggleLoading={authToggleLoading}
+          backupImportLoading={backupImportLoading}
+          legacyDbImportLoading={legacyDbImportLoading}
+          isManagedAuthMode={isManagedAuthMode}
+          user={user}
+          appVersion={appVersion}
+          buildLabel={buildLabel}
+          verifyBackupFile={verifyBackupFile}
+          verifyLegacyDbFile={verifyLegacyDbFile}
+          confirmToggleAuthEnabled={confirmToggleAuthEnabled}
+          setImportError={setImportError}
+          setImportSuccess={setImportSuccess}
+        />{" "}
+        <SettingsConfirmModals
+          legacyDbImportConfirmation={legacyDbImportConfirmation}
+          setLegacyDbImportConfirmation={setLegacyDbImportConfirmation}
+          importError={importError}
+          setImportError={setImportError}
+          importSuccess={importSuccess}
+          setImportSuccess={setImportSuccess}
+          authToggleConfirm={authToggleConfirm}
+          setAuthToggleConfirm={setAuthToggleConfirm}
+          authDisableFinalConfirmOpen={authDisableFinalConfirmOpen}
+          setAuthDisableFinalConfirmOpen={setAuthDisableFinalConfirmOpen}
+          setAuthEnabled={setAuthEnabled}
+          backupImportConfirmation={backupImportConfirmation}
+          setBackupImportConfirmation={setBackupImportConfirmation}
+          backupImportSuccess={backupImportSuccess}
+          setBackupImportSuccess={setBackupImportSuccess}
+          backupExportDialog={backupExportDialog}
+          closeBackupExportDialog={() =>
+            setBackupExportDialog({
+              isOpen: false,
+              message: "",
+              canRecover: false,
+              recovered: false,
+            })
           }
-          setUpdateChannel(next);
-          void checkForUpdates(next);
-        }}
-        onCheckForUpdates={() => void checkForUpdates(updateChannel)}
-      />{" "}
-      <AdvancedSettings
-        authEnabled={authEnabled}
-        authMode={authMode}
-        authToggleLoading={authToggleLoading}
-        backupImportLoading={backupImportLoading}
-        legacyDbImportLoading={legacyDbImportLoading}
-        isManagedAuthMode={isManagedAuthMode}
-        user={user}
-        appVersion={appVersion}
-        buildLabel={buildLabel}
-        verifyBackupFile={verifyBackupFile}
-        verifyLegacyDbFile={verifyLegacyDbFile}
-        confirmToggleAuthEnabled={confirmToggleAuthEnabled}
-        setImportError={setImportError}
-        setImportSuccess={setImportSuccess}
-      />{" "}
-      <SettingsConfirmModals
-        legacyDbImportConfirmation={legacyDbImportConfirmation}
-        setLegacyDbImportConfirmation={setLegacyDbImportConfirmation}
-        importError={importError}
-        setImportError={setImportError}
-        importSuccess={importSuccess}
-        setImportSuccess={setImportSuccess}
-        authToggleConfirm={authToggleConfirm}
-        setAuthToggleConfirm={setAuthToggleConfirm}
-        authDisableFinalConfirmOpen={authDisableFinalConfirmOpen}
-        setAuthDisableFinalConfirmOpen={setAuthDisableFinalConfirmOpen}
-        setAuthEnabled={setAuthEnabled}
-        backupImportConfirmation={backupImportConfirmation}
-        setBackupImportConfirmation={setBackupImportConfirmation}
-        backupImportSuccess={backupImportSuccess}
-        setBackupImportSuccess={setBackupImportSuccess}
-        backupImportError={backupImportError}
-        setBackupImportError={setBackupImportError}
-        setBackupImportLoading={setBackupImportLoading}
-      />{" "}
+          exportRecoveryCopy={() => {
+            setBackupExportDialog({
+              isOpen: false,
+              message: "",
+              canRecover: false,
+              recovered: false,
+            });
+            void exportBackup(true);
+          }}
+          backupImportError={backupImportError}
+          setBackupImportError={setBackupImportError}
+          setBackupImportLoading={setBackupImportLoading}
+        />{" "}
+      </div>
     </Layout>
   );
 };

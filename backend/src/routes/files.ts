@@ -8,13 +8,11 @@
  */
 import express from "express";
 import { PrismaClient } from "../generated/client";
-import {
-  isS3Enabled,
-  generatePresignedDownloadUrl,
-  uploadBuffer,
-  buildS3Key,
-} from "../s3";
-import { MIME_TO_EXT } from "../fileProcessing";
+import { isS3Enabled, generatePresignedDownloadUrl, buildS3Key } from "../s3";
+import { MIME_TO_EXT, uploadDrawingFileToS3 } from "../fileProcessing";
+import { randomUUID } from "node:crypto";
+import { storedFileFilter, storeDrawingFileOnce } from "../drawingFileStore";
+import { matchesIfNoneMatch } from "../server/ifNoneMatch";
 import { config } from "../config";
 import {
   canViewDrawing,
@@ -33,13 +31,17 @@ export type FileRouteDeps = {
   requireAuth: express.RequestHandler;
   optionalAuth: express.RequestHandler;
   asyncHandler: <T = void>(
-    fn: (req: express.Request, res: express.Response, next: express.NextFunction) => Promise<T>
+    fn: (
+      req: express.Request,
+      res: express.Response,
+      next: express.NextFunction,
+    ) => Promise<T>,
   ) => express.RequestHandler;
 };
 
 export const registerFileRoutes = (
   app: express.Express,
-  deps: FileRouteDeps
+  deps: FileRouteDeps,
 ): void => {
   const { prisma, requireAuth, optionalAuth, asyncHandler } = deps;
 
@@ -86,7 +88,7 @@ export const registerFileRoutes = (
     requireAuth,
     asyncHandler(async (_req, res) => {
       return res.json({ s3Enabled: isS3Enabled() });
-    })
+    }),
   );
 
   // ------------------------------------------------------------------
@@ -148,70 +150,57 @@ export const registerFileRoutes = (
 
       // Idempotent: an existing row that already carries content is a no-op.
       const existing = await prisma.drawingFile.findUnique({
-        where: { drawingId_fileId: { drawingId, fileId } },
+        where: { drawingId_fileId: { drawingId, fileId }, ...storedFileFilter },
+        select: { fileId: true },
       });
-      const hasContent =
-        existing &&
-        ((existing.storage === "s3" && Boolean(existing.s3Key)) ||
-          (existing.storage === "db" && Boolean(existing.data)));
-      if (hasContent) {
+      if (existing) {
         return res.status(200).json({ url: responseUrl, fileId });
       }
 
       if (isS3Enabled()) {
-        const ext = MIME_TO_EXT[mimeType] ?? "bin";
-        const s3Key = buildS3Key(userId, drawingId, fileId, ext);
-        await uploadBuffer(s3Key, body, mimeType);
-        await prisma.drawingFile.upsert({
-          where: { drawingId_fileId: { drawingId, fileId } },
-          create: {
-            drawingId,
-            fileId,
-            mimeType,
-            sizeBytes: body.length,
-            storage: "s3",
-            s3Key,
-            data: null,
-          },
-          update: {
-            storage: "s3",
-            s3Key,
-            data: null,
-            mimeType,
-            sizeBytes: body.length,
-          },
+        // Collaborators may upload, but storage listing and drawing cleanup
+        // use the drawing owner's namespace, just like inline scene files.
+        const drawing = await prisma.drawing.findUnique({
+          where: { id: drawingId },
+          select: { userId: true },
         });
+        if (!drawing) {
+          return res.status(404).json({ error: "Drawing not found" });
+        }
+        const ext = MIME_TO_EXT[mimeType] ?? "bin";
+        const s3Key = buildS3Key(
+          drawing.userId,
+          drawingId,
+          fileId,
+          ext,
+          randomUUID(),
+        );
+        await uploadDrawingFileToS3(
+          prisma,
+          { drawingId, fileId, mimeType, s3Key },
+          body,
+        );
         return res.status(200).json({ url: responseUrl, fileId });
       }
 
       // Database-bytes mode: persist the raw bytes inline.
-      await prisma.drawingFile.upsert({
-        where: { drawingId_fileId: { drawingId, fileId } },
-        create: {
-          drawingId,
-          fileId,
-          mimeType,
-          sizeBytes: body.length,
-          storage: "db",
-          s3Key: null,
-          data: body,
-        },
-        update: {
-          storage: "db",
-          s3Key: null,
-          data: body,
-          mimeType,
-          sizeBytes: body.length,
-        },
+      await storeDrawingFileOnce(prisma, {
+        drawingId,
+        fileId,
+        mimeType,
+        sizeBytes: body.length,
+        storage: "db",
+        s3Key: null,
+        data: body,
       });
       return res.status(200).json({ url: responseUrl, fileId });
-    })
+    }),
   );
 
   // ------------------------------------------------------------------
   // GET /files/:drawingId/:fileId
   // Serves the image. In db-mode the bytes are streamed directly with an
-  // immutable cache policy and an ETag (honoring If-None-Match → 304). In
+  // private cache policy and an ETag that revalidates drawing access. In
   // s3-mode a presigned GET URL is issued and the browser is redirected.
   // ------------------------------------------------------------------
   app.get(
@@ -234,28 +223,26 @@ export const registerFileRoutes = (
         return res.status(404).json({ error: "File not found" });
       }
 
+      // File IDs are immutable. Decide whether a body could be needed before
+      // selecting data, then publish the validator only for an existing DB file.
+      const etag = `"${fileId}"`;
+      const fresh = matchesIfNoneMatch(req.headers["if-none-match"], etag);
       const fileRecord = await prisma.drawingFile.findUnique({
-        where: { drawingId_fileId: { drawingId, fileId } },
+        where: { drawingId_fileId: { drawingId, fileId }, ...storedFileFilter },
+        select: { storage: true, s3Key: true, mimeType: true, data: !fresh },
       });
       if (!fileRecord) {
         return res.status(404).json({ error: "File not found" });
       }
 
       if (fileRecord.storage === "db") {
-        if (!fileRecord.data) {
-          return res.status(404).json({ error: "File not found" });
-        }
-        // fileIds are content hashes, so the object is immutable — a strong
-        // ETag equal to the fileId lets revisits short-circuit to 304.
-        const etag = `"${fileId}"`;
         res.setHeader("ETag", etag);
-        res.setHeader("Cache-Control", "private, max-age=31536000, immutable");
-        if (req.headers["if-none-match"] === etag) {
+        res.setHeader("Cache-Control", "private, no-cache");
+        if (fresh) {
           return res.status(304).end();
         }
-        const buffer = Buffer.isBuffer(fileRecord.data)
-          ? fileRecord.data
-          : Buffer.from(fileRecord.data as Uint8Array);
+        // Prisma materializes this column once. Node can write it directly.
+        const buffer = fileRecord.data!;
         res.setHeader("Content-Type", fileRecord.mimeType);
         res.setHeader("Content-Length", buffer.length);
         return res.status(200).end(buffer);
@@ -280,10 +267,10 @@ export const registerFileRoutes = (
           contentDisposition: isScriptableType
             ? "attachment"
             : `inline; filename="${fileId}"`,
-        }
+        },
       );
 
       return res.redirect(302, downloadUrl);
-    })
+    }),
   );
 };

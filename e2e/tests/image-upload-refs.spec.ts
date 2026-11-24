@@ -1,5 +1,10 @@
 import { test, expect } from "@playwright/test";
-import { API_URL, createDrawing, deleteDrawing, getDrawing } from "./helpers/api";
+import {
+  API_URL,
+  createDrawing,
+  deleteDrawing,
+  getDrawing,
+} from "./helpers/api";
 
 /**
  * E2E Browser Tests for image-upload ref behavior.
@@ -129,13 +134,30 @@ test.describe("Image upload - metadata-only scene saves", () => {
           {
             id: `r_${Math.random().toString(36).slice(2)}`,
             type: "rectangle",
-            x: 300, y: 300, width: 10, height: 10, angle: 0,
-            strokeColor: "#1e1e1e", backgroundColor: "transparent",
-            fillStyle: "solid", strokeWidth: 1, strokeStyle: "solid",
-            roundness: null, roughness: 0, opacity: 100,
-            groupIds: [], frameId: null, seed: 2, version: 1,
-            versionNonce: 2, isDeleted: false, boundElements: null,
-            link: null, locked: false, index: "a2", updated: Date.now(),
+            x: 300,
+            y: 300,
+            width: 10,
+            height: 10,
+            angle: 0,
+            strokeColor: "#1e1e1e",
+            backgroundColor: "transparent",
+            fillStyle: "solid",
+            strokeWidth: 1,
+            strokeStyle: "solid",
+            roundness: null,
+            roughness: 0,
+            opacity: 100,
+            groupIds: [],
+            frameId: null,
+            seed: 2,
+            version: 1,
+            versionNonce: 2,
+            isDeleted: false,
+            boundElements: null,
+            link: null,
+            locked: false,
+            index: "a2",
+            updated: Date.now(),
           },
         ],
       });
@@ -151,17 +173,14 @@ test.describe("Image upload - metadata-only scene saves", () => {
     expect(persisted.files?.[fileId]).toBeDefined();
     expect(typeof persisted.files?.[fileId]?.dataURL).toBe("string");
 
-    // In database storage mode GET /api/files streams the bytes with immutable
-    // caching so revisits paint from cache (304/hit) with zero transfer. In S3
-    // mode the same endpoint 302-redirects to a presigned URL that carries its
-    // own immutable headers, so only assert on the direct byte response.
     const fileRes = await request.get(
       `${API_URL}/files/${drawing.id}/${fileId}`,
       { maxRedirects: 0 },
     );
     if (fileRes.status() === 200) {
       const cacheControl = fileRes.headers()["cache-control"] || "";
-      expect(cacheControl).toContain("immutable");
+      expect(cacheControl).toContain("private");
+      expect(cacheControl).toContain("no-cache");
       expect(fileRes.headers()["etag"]).toBeTruthy();
     }
   });

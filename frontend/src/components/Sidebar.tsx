@@ -5,7 +5,7 @@ import {
   Plus,
   Archive,
   FolderOpen,
-  Shield,
+  Users,
 } from "lucide-react";
 import type { Collection } from "../types";
 import clsx from "clsx";
@@ -21,6 +21,7 @@ import {
   SidebarContextMenu,
   type SidebarContextMenuState,
 } from "./sidebar/SidebarContextMenu";
+import { useLocale } from "../context/useLocale";
 
 interface SidebarProps {
   collections: Collection[];
@@ -42,6 +43,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onDrop,
 }) => {
   const { logout, user, authEnabled } = useAuth();
+  const { t } = useLocale();
   const [isCreating, setIsCreating] = useState(false);
   const [newCollectionName, setNewCollectionName] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -67,12 +69,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
       setIsCreating(false);
     }
   };
-  const handleEditSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (editingId && editName.trim()) {
-      onEditCollection(editingId, editName);
-      setEditingId(null);
-    }
+  const handleEditCommit = () => {
+    const id = editingId;
+    const trimmed = editName.trim();
+    setEditingId(null);
+    if (!id || !trimmed) return;
+    const current = collections.find((c) => c.id === id);
+    if (current && current.name === trimmed) return;
+    onEditCollection(id, trimmed);
   };
   const handleItemContextMenu = (e: React.MouseEvent, id: string) => {
     e.preventDefault();
@@ -102,41 +106,43 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onContextMenu={handleBackgroundContextMenu}
         >
           <div className="space-y-1">
-            <div className="px-6 pb-2 text-[11px] font-bold text-slate-400 dark:text-neutral-500 uppercase tracking-wider">
-              Library
+            <div className="px-6 pb-2 text-xs font-semibold text-slate-400 dark:text-neutral-500">
+              {t("sidebar.library")}
             </div>
             <div className="pl-3 pr-2">
               <button
                 onClick={() => onSelectCollection(undefined)}
                 className={clsx(
-                  "w-full flex items-center gap-3 px-3 py-2.5 text-sm font-bold rounded-lg transition-all duration-200 border-2",
+                  "w-full flex items-center gap-3 px-3 py-2 text-sm font-semibold rounded-xl border-2",
                   selectedCollectionId === undefined
-                    ? "bg-indigo-50 dark:bg-neutral-800 text-indigo-900 dark:text-neutral-200 border-black dark:border-neutral-700 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] dark:shadow-[2px_2px_0px_0px_rgba(255,255,255,0.2)] -translate-y-0.5"
-                    : "text-slate-600 dark:text-neutral-400 border-transparent hover:bg-slate-50 dark:hover:bg-neutral-800 hover:border-black dark:hover:border-neutral-700 hover:shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] dark:hover:shadow-[2px_2px_0px_0px_rgba(255,255,255,0.2)] hover:-translate-y-0.5",
+                    ? "bg-indigo-50 dark:bg-indigo-500/10 text-indigo-900 dark:text-indigo-100 border-slate-800 dark:border-neutral-600 shadow-[1.5px_1.5px_0px_0px_rgba(30,41,59,0.9)] dark:shadow-[1.5px_1.5px_0px_0px_rgba(255,255,255,0.18)]"
+                    : "text-slate-600 dark:text-neutral-400 border-transparent hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-neutral-800 dark:hover:text-neutral-100",
                 )}
               >
                 <LayoutGrid
                   size={18}
                   className={clsx(
                     selectedCollectionId === undefined
-                      ? "text-indigo-900 dark:text-neutral-200"
+                      ? "text-indigo-600 dark:text-indigo-300"
                       : "text-slate-400 dark:text-neutral-500",
                   )}
                 />
-                <span className="min-w-0 flex-1 text-left">All Drawings</span>
+                <span className="min-w-0 flex-1 text-left">
+                  {t("sidebar.allDrawings")}
+                </span>
               </button>
             </div>
             <SidebarItem
               id={"shared"}
-              icon={<Shield size={18} />}
-              label="Shared with me"
+              icon={<Users size={18} />}
+              label={t("sidebar.sharedWithMe")}
               isActive={selectedCollectionId === "shared"}
               onClick={() => onSelectCollection("shared")}
             />
             <SidebarItem
               id={null}
               icon={<Archive size={18} />}
-              label="Unorganized"
+              label={t("sidebar.unorganized")}
               isActive={selectedCollectionId === null}
               onClick={() => onSelectCollection(null)}
               onDrop={onDrop}
@@ -144,16 +150,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
           <div className="space-y-1">
             <div className="flex items-center justify-between px-6 pb-2 group/header">
-              <span className="text-[11px] font-bold text-slate-400 dark:text-neutral-500 uppercase tracking-wider">
-                Collections
+              <span className="text-xs font-semibold text-slate-400 dark:text-neutral-500">
+                {t("sidebar.collections")}
               </span>
               <button
                 onClick={(e) => {
                   e.stopPropagation();
                   setIsCreating(true);
                 }}
-                className="p-1 text-slate-400 dark:text-neutral-500 hover:text-indigo-600 dark:hover:text-neutral-200 hover:bg-indigo-50 dark:hover:bg-neutral-800 rounded-md transition-all opacity-0 group-hover/header:opacity-100"
-                title="New Collection"
+                className="ui-icon-button h-7 w-7 border-transparent bg-transparent text-slate-400 shadow-none opacity-70 hover:opacity-100 group-hover/header:opacity-100 dark:border-transparent dark:bg-transparent dark:text-neutral-500 dark:shadow-none"
+                title={t("sidebar.newCollection")}
               >
                 <Plus size={14} strokeWidth={2.5} />
               </button>
@@ -161,18 +167,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {isCreating && (
               <form
                 onSubmit={handleCreateSubmit}
-                className="mb-2 px-4"
+                className="mb-2 pl-3 pr-2"
                 onClick={(e) => e.stopPropagation()}
               >
-                <input
-                  autoFocus
-                  type="text"
-                  value={newCollectionName}
-                  onChange={(e) => setNewCollectionName(e.target.value)}
-                  placeholder="New Collection..."
-                  className="w-full px-3 py-2 text-sm bg-white dark:bg-neutral-800 border-2 border-black dark:border-neutral-700 rounded-lg shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] dark:shadow-[2px_2px_0px_0px_rgba(255,255,255,0.2)] outline-none placeholder:text-slate-400 dark:placeholder:text-neutral-500 font-bold text-slate-900 dark:text-white"
-                  onBlur={() => !newCollectionName && setIsCreating(false)}
-                />
+                <div className="flex items-center gap-2 rounded-lg bg-slate-50 px-3 py-1 dark:bg-neutral-800">
+                  <Folder
+                    size={18}
+                    className="shrink-0 text-slate-400 dark:text-neutral-500"
+                  />
+                  <input
+                    autoFocus
+                    type="text"
+                    value={newCollectionName}
+                    onChange={(e) => setNewCollectionName(e.target.value)}
+                    placeholder={t("sidebar.newCollectionPlaceholder")}
+                    aria-label="Collection name"
+                    className="ui-input min-w-0 w-full py-1.5 font-medium"
+                    onBlur={() => !newCollectionName && setIsCreating(false)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") {
+                        setNewCollectionName("");
+                        setIsCreating(false);
+                      }
+                    }}
+                  />
+                </div>
               </form>
             )}
             {collections
@@ -199,34 +218,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   isEditing={editingId === collection.id}
                   editValue={editName}
                   onEditChange={setEditName}
-                  onEditSubmit={handleEditSubmit}
-                  onEditBlur={() => setEditingId(null)}
+                  onEditCommit={handleEditCommit}
+                  onEditCancel={() => setEditingId(null)}
                   onDrop={onDrop}
                   extraAction={
                     <div className="flex items-center gap-1">
                       {/* Shared indicator — only for owned collections that have been shared */}
                       {collection.isOwner !== false && collection.isShared && (
-                        <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded border bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800">
-                          Shared
+                        <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-600 dark:border-emerald-800 dark:bg-emerald-900/20 dark:text-emerald-400">
+                          {t("sidebar.shared")}
                         </span>
                       )}
-                      {/* Role badge */}
-                      <span
-                        className={clsx(
-                          "text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded border shrink-0",
-                          collection.isOwner === false
-                            ? collection.sharedRole === "edit"
+                      {/* Only show roles for collections shared with this user. */}
+                      {collection.isOwner === false && (
+                        <span
+                          className={clsx(
+                            "shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold",
+                            collection.sharedRole === "edit"
                               ? "bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800"
-                              : "bg-amber-50 dark:bg-amber-900/20 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-800"
-                            : "bg-slate-100 dark:bg-neutral-800 text-slate-400 dark:text-neutral-500 border-slate-200 dark:border-neutral-700",
-                        )}
-                      >
-                        {collection.isOwner === false
-                          ? collection.sharedRole === "edit"
-                            ? "Editor"
-                            : "Viewer"
-                          : "Owner"}
-                      </span>
+                              : "bg-amber-50 dark:bg-amber-900/20 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-800",
+                          )}
+                        >
+                          {collection.sharedRole === "edit"
+                            ? t("sidebar.editor")
+                            : t("sidebar.viewer")}
+                        </span>
+                      )}
                     </div>
                   }
                 />
@@ -257,9 +274,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
       <ConfirmModal
         isOpen={!!collectionToDelete}
-        title="Delete Collection"
-        message="Are you sure you want to delete this collection? All drawings inside will be moved to Unorganized."
-        confirmText="Delete Collection"
+        title={t("sidebar.deleteCollection")}
+        message={t("sidebar.deleteCollectionMessage")}
+        confirmText={t("sidebar.deleteCollection")}
         onConfirm={() => {
           if (collectionToDelete) {
             onDeleteCollection(collectionToDelete);
