@@ -137,9 +137,6 @@ const ExcalidrawEditor: React.FC = () => {
   }, [id, location.hash, location.pathname, location.search, navigate]);
   const handleReadOnly = useCallback(() => setAccessLevel("view"), []);
   const {
-    peers,
-    followedUserId,
-    toggleFollow,
     socketMeRef,
     socketRef,
     isSyncing,
@@ -391,11 +388,7 @@ const ExcalidrawEditor: React.FC = () => {
         isSceneLoading={isSceneLoading}
         langCode={langCode}
         loadError={loadError}
-        me={me}
         newName={newName}
-        peers={peers}
-        followedUserId={followedUserId}
-        onToggleFollow={toggleFollow}
         theme={theme}
         onBackClick={handleBackClick}
         onBackIntent={handleBackIntent}

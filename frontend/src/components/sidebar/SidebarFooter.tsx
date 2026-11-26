@@ -3,13 +3,10 @@ import {
   Shield,
   Settings as SettingsIcon,
   Trash2,
-  User,
-  LogOut,
   ChevronUp,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import clsx from "clsx";
-import { UserAvatar } from "../UserAvatar";
 import { useLocale } from "../../context/useLocale";
 import { usePreference } from "../../context/PreferencesContext";
 
@@ -43,7 +40,6 @@ export const SidebarFooter: React.FC<SidebarFooterProps> = ({
   authEnabled,
   user,
   onDrop,
-  onLogout,
 }) => {
   const navigate = useNavigate();
   const { t } = useLocale();
@@ -53,7 +49,6 @@ export const SidebarFooter: React.FC<SidebarFooterProps> = ({
   const footerRef = useRef<HTMLDivElement>(null);
   const actionsId = useId();
   const isAdmin = user?.role === "ADMIN";
-  const name = user?.name || "Workspace";
   const selectPage = (path: string) => {
     setIsOpen(false);
     navigate(path);
@@ -83,15 +78,15 @@ export const SidebarFooter: React.FC<SidebarFooterProps> = ({
       {compact && (
         <button
           type="button"
-          aria-label="Account menu"
+          aria-label="Menu"
           aria-expanded={isOpen}
           aria-controls={actionsId}
           onClick={() => setIsOpen((open) => !open)}
           onDragEnter={() => setIsOpen(true)}
           className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:text-neutral-200 dark:hover:bg-neutral-800"
         >
-          <UserAvatar name={name} size="sm" />
-          <span className="min-w-0 flex-1 truncate text-left">{name}</span>
+          <SettingsIcon size={18} />
+          <span className="min-w-0 flex-1 truncate text-left">Menu</span>
           <ChevronUp
             size={16}
             className={clsx(
@@ -135,21 +130,6 @@ export const SidebarFooter: React.FC<SidebarFooterProps> = ({
           <span className="min-w-0 flex-1 text-left">{t("sidebar.trash")}</span>
         </button>
 
-        {authEnabled !== null && (
-          <button
-            onClick={() => selectPage("/profile")}
-            className={footerButtonClass(
-              selectedCollectionId === "PROFILE",
-              compact,
-            )}
-          >
-            <User size={18} />
-            <span className="min-w-0 flex-1 text-left">
-              {t("sidebar.profile")}
-            </span>
-          </button>
-        )}
-
         {authEnabled !== null && (isAdmin || authEnabled === false) && (
           <button
             onClick={() => selectPage("/admin")}
@@ -177,35 +157,7 @@ export const SidebarFooter: React.FC<SidebarFooterProps> = ({
             {t("sidebar.settings")}
           </span>
         </button>
-
-        {authEnabled && (
-          <div className="mt-2 pt-2 border-t border-slate-200 dark:border-neutral-700">
-            <button
-              onClick={() => {
-                setIsOpen(false);
-                onLogout();
-              }}
-              className={clsx(
-                compact
-                  ? "ui-menu-item"
-                  : "ui-button-secondary w-full justify-start",
-                "text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/30",
-              )}
-            >
-              <LogOut size={18} />
-              <span className="min-w-0 flex-1 text-left">
-                {t("sidebar.logout")}
-              </span>
-            </button>
-          </div>
-        )}
       </div>
-      {!compact && (
-        <div className="flex items-center gap-3 px-2 py-2 text-sm font-semibold text-slate-700 dark:text-neutral-200">
-          <UserAvatar name={name} size="sm" />
-          <span className="min-w-0 truncate">{name}</span>
-        </div>
-      )}
     </div>
   );
 };

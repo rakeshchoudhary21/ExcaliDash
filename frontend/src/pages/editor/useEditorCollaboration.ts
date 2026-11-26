@@ -114,7 +114,6 @@ export const useEditorCollaboration = ({
   const [followedUserId, setFollowedUserId] = useState<string | null>(null);
   const socketRef = useRef<Socket | null>(null);
   const lastPresenceUsersRef = useRef<Peer[] | null>(null);
-  const lastCursorEmit = useRef<number>(0);
   const cursorBuffer = useRef<Map<string, any>>(new Map());
   const animationFrameId = useRef<number>(0);
   const isSyncing = useRef(false);
@@ -244,9 +243,9 @@ export const useEditorCollaboration = ({
     const isSelf = (user: Peer) =>
       user.socketId === socket.id || user.id === socketMeRef.current.id;
     const applyPresence = (users: Peer[]) => {
-      const api = excalidrawAPI.current;
-      if (!api) return;
-      // One header avatar per person, standing for an active tab if any.
+      // Single-user setup: other tabs of the same person are never shown as
+      // collaborators (no avatars, no named remote cursors), so presence only
+      // feeds the internal peer list.
       const peersByUser = new Map<string, Peer>();
       users.forEach((user) => {
         if (isSelf(user)) return;
@@ -256,33 +255,6 @@ export const useEditorCollaboration = ({
         }
       });
       setPeers([...peersByUser.values()]);
-      const collaborators = new Map<string, any>(
-        api.getAppState().collaborators || [],
-      );
-      // One entry per person, which Excalidraw's follow mode targets. People
-      // are listed before their first cursor move and kept while away,
-      // because Excalidraw ends a follow once its target leaves the map.
-      collaborators.forEach((_collaborator, userId) => {
-        if (!peersByUser.has(userId)) collaborators.delete(userId);
-      });
-      peersByUser.forEach((user, userId) => {
-        collaborators.set(userId, {
-          username: user.name,
-          color: { background: user.color, stroke: user.color },
-          id: userId,
-          ...collaborators.get(userId),
-          userState: user.isActive ? "active" : "away",
-        });
-      });
-      const { sceneUpdate } = buildRemoteSceneUpdate({ collaborators });
-      if (sceneUpdate) {
-        isSyncing.current = true;
-        try {
-          api.updateScene(sceneUpdate);
-        } finally {
-          isSyncing.current = false;
-        }
-      }
     };
     socket.on("presence-update", (users: Peer[]) => {
       const knownSocketIds = new Set(
@@ -351,18 +323,8 @@ export const useEditorCollaboration = ({
         }
       },
     );
-    socket.on("cursor-move", (data: any) => {
-      if (data.userId === socketMeRef.current.id) return;
-      cursorBuffer.current.set(data.userId, {
-        pointer: data.pointer,
-        button: data.button || "up",
-        selectedElementIds: data.selectedElementIds || {},
-        username: data.username,
-        color: { background: data.color, stroke: data.color },
-        id: data.userId,
-        userState: "active",
-      });
-    });
+    // Remote cursors are intentionally ignored: the server labels them with the
+    // session's real name, and other tabs are the same person.
     socket.on(
       "visible-bounds",
       (payload: {
@@ -798,24 +760,9 @@ export const useEditorCollaboration = ({
     latestAppStateRef,
   ]);
 
-  const onPointerUpdate = useCallback(
-    (payload: any) => {
-      const now = Date.now();
-      if (now - lastCursorEmit.current > 50 && socketRef.current) {
-        const self = socketMeRef.current;
-        socketRef.current.emit("cursor-move", {
-          pointer: payload.pointer,
-          button: payload.button,
-          username: self.name,
-          userId: self.id,
-          drawingId,
-          color: self.color,
-        });
-        lastCursorEmit.current = now;
-      }
-    },
-    [drawingId],
-  );
+  // Cursor positions are not broadcast: other tabs are the same person, so
+  // there is nothing to show and no name should travel with them.
+  const onPointerUpdate = useCallback((_payload: any) => {}, []);
 
   const toggleFollow = useCallback(
     (peer: Peer) => {
@@ -827,7 +774,7 @@ export const useEditorCollaboration = ({
           userToFollow:
             following === peer.id
               ? null
-              : { socketId: peer.id, username: peer.name },
+              : { socketId: peer.id, username: "You" },
         },
         // Following someone is not an edit; keep it out of undo history.
         captureUpdate: CaptureUpdateAction.NEVER,

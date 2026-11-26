@@ -6,7 +6,6 @@ import type {
   CollectionShareRole,
   CollectionShareUser,
 } from "../types";
-import { useAuth } from "../context/AuthContext";
 import { RoleSelect } from "./RoleSelect";
 import { UserAvatar } from "./UserAvatar";
 
@@ -23,7 +22,6 @@ export const ShareCollectionModal: React.FC<Props> = ({
   isOpen,
   onClose,
 }) => {
-  const { user } = useAuth();
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [shares, setShares] = useState<CollectionShareRow[]>([]);
@@ -231,16 +229,10 @@ export const ShareCollectionModal: React.FC<Props> = ({
             <div className="space-y-0.5">
               {/* Owner row */}
               <div className="flex items-center gap-3 px-1 py-1.5 min-h-[48px]">
-                <UserAvatar name={user?.name || "User"} size="sm" />
+                <UserAvatar name="You" size="sm" />
                 <div className="flex-1 min-w-0">
                   <div className="text-xs font-bold text-slate-900 dark:text-neutral-100 leading-tight">
-                    {user?.name}{" "}
-                    <span className="text-slate-400 dark:text-neutral-500 font-semibold ml-1">
-                      (you)
-                    </span>
-                  </div>
-                  <div className="text-[10px] font-semibold text-slate-500 dark:text-neutral-400 mt-0.5">
-                    {user?.email}
+                    You
                   </div>
                 </div>
                 <div className="text-xs font-semibold text-neutral-400 dark:text-neutral-500 pr-4 shrink-0">

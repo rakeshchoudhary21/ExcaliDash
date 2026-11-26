@@ -173,7 +173,7 @@
 }
 
 html.dark body {
-  background-color: #0a0a0a !important;
+  background-color: #000 !important;
 }
 
 html,
@@ -246,4 +246,34 @@ html.dark body {
 }
 .dark .drawing-preview [data-preview-raster="true"] {
   filter: invert(100%) hue-rotate(180deg) saturate(1.25);
+}
+
+/*
+ * Single-user setup: hide Excalidraw's built-in collaborator avatars (top
+ * right of the canvas). A second tab of the same person is otherwise listed
+ * as another participant and draws an initial/"+1" badge.
+ */
+.excalidraw .UserList__wrapper {
+  /* Excalidraw's own rule has equal specificity and loads later. */
+  display: none !important;
+}
+
+/*
+ * Pitch-black dark mode. Tailwind's dark surfaces (neutral-950/900 and the
+ * translucent neutral-900/50) are remapped to #000. Neutral-800/700 borders
+ * and control fills are kept so buttons and card edges stay visible on black.
+ */
+html.dark .dark\:bg-neutral-950,
+html.dark .dark\:bg-neutral-900,
+html.dark .dark\:bg-neutral-900\/50 {
+  background-color: #000;
+}
+
+/* Excalidraw dark theme: canvas, toolbar islands and inputs. */
+html .excalidraw.theme--dark.excalidraw {
+  --theme-filter: invert(100%) hue-rotate(180deg);
+  --default-bg-color: #000;
+  --island-bg-color: #000;
+  --input-bg-color: #000;
+  --input-hover-bg-color: #0a0a0a;
 }
